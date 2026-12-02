@@ -22,6 +22,7 @@ import {
   X,
   ShieldAlert,
   BellRing,
+  LoaderCircle,
   ShieldCheck,
   MapPin
 } from 'lucide-react';
@@ -137,7 +138,18 @@ export default function App() {
   const [editingFssai, setEditingFssai] = useState(null);
 
   const [toast, setToast] = useState(null);
+  const [isClickLoading, setIsClickLoading] = useState(false);
   const importInputRef = useRef(null);
+  const clickLoadingTimer = useRef(null);
+
+  const showClickLoading = (event) => {
+    if (!event.target.closest('button, a, [role="button"]')) return;
+    setIsClickLoading(true);
+    window.clearTimeout(clickLoadingTimer.current);
+    clickLoadingTimer.current = window.setTimeout(() => setIsClickLoading(false), 450);
+  };
+
+  useEffect(() => () => window.clearTimeout(clickLoadingTimer.current), []);
 
   useEffect(() => {
     let isCurrent = true;
@@ -372,7 +384,12 @@ export default function App() {
   // ================= 1. LOGIN SCREEN =================
   if (!isAuthenticated) {
     return (
-      <div className="fixed inset-0 z-50 flex items-center justify-center overflow-hidden bg-slate-950 p-4 font-sans text-slate-800">
+      <div className="fixed inset-0 z-50 flex items-center justify-center overflow-hidden bg-slate-950 p-4 font-sans text-slate-800" onClickCapture={showClickLoading}>
+        {isClickLoading && (
+          <div className="pointer-events-none fixed inset-0 z-[60] flex items-center justify-center bg-slate-950/20 backdrop-blur-[1px]" aria-live="polite" aria-label="Loading">
+            <LoaderCircle className="h-6 w-6 animate-spin text-amber-400" />
+          </div>
+        )}
         <div className="absolute inset-0 bg-[radial-gradient(circle_at_top_left,_rgba(245,158,11,0.19),transparent_34%),radial-gradient(circle_at_bottom_right,_rgba(79,70,229,0.22),transparent_38%)]" />
         <img src={heroImage} alt="" className="absolute -left-20 bottom-[-6rem] w-[26rem] rotate-[-18deg] opacity-15 blur-[1px]" />
         <img src={heroImage} alt="" className="absolute -right-24 -top-20 w-[25rem] rotate-[154deg] opacity-10 blur-[1px]" />
@@ -467,7 +484,16 @@ export default function App() {
 
   // ================= 2. MAIN DASHBOARD APPLICATION =================
   return (
-    <div className="min-h-screen bg-slate-50 flex flex-col md:flex-row font-sans text-slate-800">
+    <div className="min-h-screen bg-slate-50 flex flex-col md:flex-row font-sans text-slate-800" onClickCapture={showClickLoading}>
+
+      {isClickLoading && (
+        <div className="pointer-events-none fixed inset-0 z-[60] flex items-center justify-center bg-slate-950/10 backdrop-blur-[1px]" aria-live="polite" aria-label="Loading">
+          <div className="flex items-center gap-2 rounded-xl bg-slate-900 px-4 py-3 text-xs font-semibold text-white shadow-xl">
+            <LoaderCircle className="h-4 w-4 animate-spin text-amber-400" />
+            Loading…
+          </div>
+        </div>
+      )}
 
       {/* TOAST NOTIFICATION */}
       {toast && (
