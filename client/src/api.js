@@ -1,20 +1,40 @@
 const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || '/api').replace(/\/$/, '');
+let activeRequestCount = 0;
+const loadingListeners = new Set();
+
+const notifyLoadingListeners = () => loadingListeners.forEach(listener => listener(activeRequestCount > 0));
+
+export function subscribeToApiLoading(listener) {
+  loadingListeners.add(listener);
+  listener(activeRequestCount > 0);
+  return () => loadingListeners.delete(listener);
+}
 
 async function request(path, options = {}) {
-  const response = await fetch(`${API_BASE_URL}${path}`, {
-    ...options,
-    headers: {
-      'Content-Type': 'application/json',
-      ...options.headers,
-    },
-  });
-  const payload = await response.json();
+  activeRequestCount += 1;
+  notifyLoadingListeners();
+  try {
+    const response = await fetch(`${API_BASE_URL}${path}`, {
+      ...options,
+      headers: {
+        'Content-Type': 'application/json',
+        ...options.headers,
+      },
+    });
+    const payload = await response.json().catch(() => ({}));
 
-  if (!response.ok) {
-    throw new Error(payload.message || 'The request could not be completed.');
+    if (!response.ok) {
+      throw new Error(payload.message || `Request failed (${response.status}).`);
+    }
+
+    return payload;
+  } catch (error) {
+    if (error instanceof Error) throw error;
+    throw new Error('Unable to connect to the server. Please try again.', { cause: error });
+  } finally {
+    activeRequestCount = Math.max(0, activeRequestCount - 1);
+    notifyLoadingListeners();
   }
-
-  return payload;
 }
 
 export const api = {

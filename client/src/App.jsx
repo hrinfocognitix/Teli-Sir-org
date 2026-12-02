@@ -26,7 +26,7 @@ import {
   ShieldCheck,
   MapPin
 } from 'lucide-react';
-import { api } from './api';
+import { api, subscribeToApiLoading } from './api';
 import heroImage from './assets/hero.png';
 
 const CLIENT_COLUMNS = [
@@ -138,18 +138,10 @@ export default function App() {
   const [editingFssai, setEditingFssai] = useState(null);
 
   const [toast, setToast] = useState(null);
-  const [isClickLoading, setIsClickLoading] = useState(false);
+  const [isApiLoading, setIsApiLoading] = useState(false);
   const importInputRef = useRef(null);
-  const clickLoadingTimer = useRef(null);
 
-  const showClickLoading = (event) => {
-    if (!event.target.closest('button, a, [role="button"]')) return;
-    setIsClickLoading(true);
-    window.clearTimeout(clickLoadingTimer.current);
-    clickLoadingTimer.current = window.setTimeout(() => setIsClickLoading(false), 450);
-  };
-
-  useEffect(() => () => window.clearTimeout(clickLoadingTimer.current), []);
+  useEffect(() => subscribeToApiLoading(setIsApiLoading), []);
 
   useEffect(() => {
     let isCurrent = true;
@@ -384,8 +376,8 @@ export default function App() {
   // ================= 1. LOGIN SCREEN =================
   if (!isAuthenticated) {
     return (
-      <div className="fixed inset-0 z-50 flex items-center justify-center overflow-hidden bg-slate-950 p-4 font-sans text-slate-800" onClickCapture={showClickLoading}>
-        {isClickLoading && (
+      <div className="fixed inset-0 z-50 flex items-center justify-center overflow-hidden bg-slate-950 p-4 font-sans text-slate-800">
+        {isApiLoading && (
           <div className="pointer-events-none fixed inset-0 z-[60] flex items-center justify-center bg-slate-950/20 backdrop-blur-[1px]" aria-live="polite" aria-label="Loading">
             <LoaderCircle className="h-6 w-6 animate-spin text-amber-400" />
           </div>
@@ -484,9 +476,9 @@ export default function App() {
 
   // ================= 2. MAIN DASHBOARD APPLICATION =================
   return (
-    <div className="min-h-screen bg-slate-50 flex flex-col md:flex-row font-sans text-slate-800" onClickCapture={showClickLoading}>
+    <div className="min-h-screen bg-slate-50 flex flex-col md:flex-row font-sans text-slate-800">
 
-      {isClickLoading && (
+      {isApiLoading && (
         <div className="pointer-events-none fixed inset-0 z-[60] flex items-center justify-center bg-slate-950/10 backdrop-blur-[1px]" aria-live="polite" aria-label="Loading">
           <div className="flex items-center gap-2 rounded-xl bg-slate-900 px-4 py-3 text-xs font-semibold text-white shadow-xl">
             <LoaderCircle className="h-4 w-4 animate-spin text-amber-400" />
