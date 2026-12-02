@@ -31,6 +31,12 @@ const schemaOptions = { versionKey: false };
 const clientSchema = new mongoose.Schema({
   id: { type: Number, required: true, unique: true, index: true },
   name: String, phone: String, email: String, panGst: String, pangst: String,
+  applicantName: String, firmName: String, address: String, mobileNo: String,
+  emailId: String, aadharNo: String, panNo: String, gstNo: String,
+  fssaiUserId: String, fssaiPassword: String, issueDate: String, validUptoDate: String, renewalDate: String, udyamNo: String,
+  mpcbUserId: String, mpcbPassword: String, mpcbType: String, mpcbCategory: String,
+  bankGuaranteeNo: String, bgAmount: String, bgExpiryDate: String, maitriId: String, maitriPassword: String, psiEcNumber: String,
+  gstIpsClaim: String, interestClaim: String, powerTariffClaim: String, pmfmeId: String, pmfmePassword: String, cmegpPmegpId: String, cmegpPmegpPassword: String, status: String,
   serviceType: String, service: String,
   dueDate: String, amount: { type: Number, default: 0 }, paymentStatus: String,
   notes: String, sentLogs: { type: [mongoose.Schema.Types.Mixed], default: [] }
@@ -120,6 +126,9 @@ app.get('/api/clients', async (req, res, next) => {
 app.post('/api/clients', async (req, res, next) => {
   try {
     const { id: submittedId, ...clientData } = req.body;
+    const requiredFields = ['applicantName', 'firmName', 'address', 'mobileNo'];
+    const missingField = requiredFields.find(field => !String(clientData[field] || '').trim());
+    if (missingField) return res.status(400).json({ success: false, message: `${missingField} is required.` });
     const newClient = await Client.create({
       ...clientData,
       id: submittedId ? Number(submittedId) : Date.now(),
@@ -133,6 +142,9 @@ app.post('/api/clients', async (req, res, next) => {
 app.put('/api/clients/:id', async (req, res, next) => {
   try {
   const clientId = parseInt(req.params.id);
+  const requiredFields = ['applicantName', 'firmName', 'address', 'mobileNo'];
+  const missingField = requiredFields.find(field => !String(req.body[field] || '').trim());
+  if (missingField) return res.status(400).json({ success: false, message: `${missingField} is required.` });
   const client = await Client.findOneAndUpdate({ id: clientId }, req.body, { new: true, runValidators: true }).lean();
   if (client) {
     return res.json({ success: true, message: 'Client updated', data: client });

@@ -1,4 +1,5 @@
-import { useState, useEffect, useMemo } from 'react';
+import { useState, useEffect, useMemo, useRef } from 'react';
+import * as XLSX from 'xlsx';
 import {
   Users,
   Clock,
@@ -7,14 +8,11 @@ import {
   Plus,
   FileSpreadsheet,
   Search,
-  Filter,
   Trash2,
   Edit,
   Send,
   Calendar,
   AlertTriangle,
-  CheckCircle,
-  XCircle,
   Lock,
   User,
   Eye,
@@ -22,10 +20,6 @@ import {
   LogOut,
   ChevronRight,
   X,
-  FileText,
-  Building,
-  Mail,
-  Phone,
   ShieldAlert,
   BellRing,
   ShieldCheck,
@@ -34,23 +28,15 @@ import {
 import { api } from './api';
 import heroImage from './assets/hero.png';
 
-function getRelativeDateStr(daysOffset) {
-  const date = new Date();
-  date.setDate(date.getDate() + daysOffset);
-  return date.toISOString().split('T')[0];
-}
-
-function getDateAfterMonths(months) {
-  const today = new Date();
-  const target = new Date(today.getFullYear(), today.getMonth() + months, 1);
-  const lastDayOfTargetMonth = new Date(target.getFullYear(), target.getMonth() + 1, 0).getDate();
-  target.setDate(Math.min(today.getDate(), lastDayOfTargetMonth));
-
-  const year = target.getFullYear();
-  const month = String(target.getMonth() + 1).padStart(2, '0');
-  const day = String(target.getDate()).padStart(2, '0');
-  return `${year}-${month}-${day}`;
-}
+const CLIENT_COLUMNS = [
+  ['applicantName', 'APPLICANT NAME', true], ['firmName', 'FIRM NAME', true], ['address', 'ADDRESS', true], ['mobileNo', 'MOBILE NO.', true],
+  ['emailId', 'EMAIL-ID'], ['aadharNo', 'AADHAR NO.'], ['panNo', 'PAN NO'], ['gstNo', 'GST NO.'], ['fssaiUserId', 'FSSAI USER ID'], ['fssaiPassword', 'FSSAI PASSWORD'],
+  ['issueDate', 'ISSUE DATE', false, 'date'], ['validUptoDate', 'VALID UPTO DATE', false, 'date'], ['renewalDate', 'RENEWAL DATE', false, 'date'], ['udyamNo', 'UDYAM NO'],
+  ['mpcbUserId', 'MPCB USER ID'], ['mpcbPassword', 'MPCB PASSWORD'], ['mpcbType', 'MPCB TYPE- ORANGE, GREEN, WHITE'], ['mpcbCategory', 'MPCB CATEGORY - ESTABLISH OPERATE RENEWAL'],
+  ['bankGuaranteeNo', 'BANK GURANTEE NO.'], ['bgAmount', 'BG AMOUNT'], ['bgExpiryDate', 'BG EXPIRY DATE', false, 'date'], ['maitriId', 'MAITRI ID'], ['maitriPassword', 'MAITRI PASSWORD'],
+  ['psiEcNumber', 'PSI EC NUMBER'], ['gstIpsClaim', 'GST IPS CLAIM'], ['interestClaim', 'INTEREST CLAIM'], ['powerTariffClaim', 'POWER TARIFF CLAIM'], ['pmfmeId', 'PMFME ID'],
+  ['pmfmePassword', 'PMFME PASSWORD'], ['cmegpPmegpId', 'CMEGP/PMEGP ID'], ['cmegpPmegpPassword', 'CMEGP/PMEGP PASSWORD'], ['status', 'STATUS']
+];
 
 // --- COLOR MATRIX & URGENCY LOGIC ---
 function calculateDueStatus(dueDateStr, paymentStatus) {
@@ -151,6 +137,7 @@ export default function App() {
   const [editingFssai, setEditingFssai] = useState(null);
 
   const [toast, setToast] = useState(null);
+  const importInputRef = useRef(null);
 
   useEffect(() => {
     let isCurrent = true;
@@ -298,21 +285,35 @@ export default function App() {
     showToast(`Triggered WhatsApp notice for ${urgentClients[0].name}. (${urgentClients.length - 1} remaining)`, 'success');
   };
 
-  // --- CSV EXPORT ---
-  const exportToCSV = () => {
-    if (clients.length === 0) return;
-    let csv = "Name,PAN_GST,Phone,Email,Service,DueDate,Amount,PaymentStatus,Notes\n";
-    clients.forEach(c => {
-      csv += `"${c.name}","${c.pangst || ''}","${c.phone}","${c.email || ''}","${c.service}","${c.dueDate}",${c.amount},"${c.paymentStatus}","${c.notes || ''}"\n`;
-    });
+  const exportToExcel = () => {
+    const rows = clients.map(client => Object.fromEntries(CLIENT_COLUMNS.map(([key, label]) => [label, client[key] || ''])));
+    const worksheet = XLSX.utils.json_to_sheet(rows, { header: CLIENT_COLUMNS.map(([, label]) => label) });
+    worksheet['!cols'] = CLIENT_COLUMNS.map(([, label]) => ({ wch: Math.max(14, Math.min(36, label.length + 4)) }));
+    const workbook = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(workbook, worksheet, 'Client Records');
+    XLSX.writeFile(workbook, `Maruti_Teli_Client_Records_${new Date().toISOString().slice(0, 10)}.xlsx`);
+    showToast('Client records exported to Excel', 'success');
+  };
 
-    const blob = new Blob([csv], { type: 'text/csv' });
-    const url = window.URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `Maruti_Teli_Clients_Summary_${new Date().toISOString().split('T')[0]}.csv`;
-    a.click();
-    showToast('Client compliance dataset exported to CSV', 'success');
+  const handleExcelImport = async (event) => {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (!file) return;
+    try {
+      const workbook = XLSX.read(await file.arrayBuffer(), { type: 'array', cellDates: true });
+      const rows = XLSX.utils.sheet_to_json(workbook.Sheets[workbook.SheetNames[0]], { defval: '', raw: false });
+      const imported = rows.map(row => {
+        const record = Object.fromEntries(CLIENT_COLUMNS.map(([key, label]) => [key, String(row[label] ?? '').trim()]));
+        return { ...record, name: record.applicantName, phone: record.mobileNo, pangst: record.gstNo || record.panNo, dueDate: record.renewalDate || record.validUptoDate || record.bgExpiryDate || record.issueDate || '', service: 'Registration', paymentStatus: 'Pending', amount: 0 };
+      }).filter(record => record.applicantName && record.firmName && record.address && record.mobileNo);
+      if (!imported.length) throw new Error('No valid rows found. Applicant Name, Firm Name, Address, and Mobile No. are required.');
+      const saved = [];
+      for (const record of imported) saved.push(await api.saveClient(record));
+      setClients(current => [...saved, ...current]);
+      showToast(`${saved.length} client record${saved.length === 1 ? '' : 's'} imported successfully`, 'success');
+    } catch (error) {
+      showToast(`Could not import Excel file: ${error.message}`, 'error');
+    }
   };
 
   // --- MEMOIZED CALCULATIONS ---
@@ -592,12 +593,20 @@ export default function App() {
               <span className="hidden sm:inline">Trigger Reminders</span>
             </button>
 
+            <input ref={importInputRef} type="file" accept=".xlsx,.xls" onChange={handleExcelImport} className="hidden" />
             <button
-              onClick={exportToCSV}
+              onClick={() => importInputRef.current?.click()}
+              className="bg-amber-50 hover:bg-amber-100 text-amber-800 text-xs font-semibold px-3 py-2 rounded-xl border border-amber-200 flex items-center gap-1.5 transition"
+            >
+              <FileSpreadsheet className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">Import Excel</span>
+            </button>
+            <button
+              onClick={exportToExcel}
               className="bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold px-3 py-2 rounded-xl border border-slate-300 flex items-center gap-1.5 transition"
             >
               <FileSpreadsheet className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">Export CSV</span>
+              <span className="hidden sm:inline">Export Excel</span>
             </button>
 
             <button
@@ -1131,36 +1140,24 @@ export default function App() {
 
 // --- CLIENT FORM MODAL COMPONENT ---
 function ClientModal({ client, onClose, onSave }) {
-  const [dueDateOption, setDueDateOption] = useState('manual');
-  const [formData, setFormData] = useState({
-    id: client?.id || '',
-    name: client?.name || '',
-    pangst: client?.pangst || '',
-    phone: client?.phone || '',
-    email: client?.email || '',
-    service: client?.service || 'GST Return Filing',
-    dueDate: client?.dueDate || getRelativeDateStr(7),
-    amount: client?.amount || '',
-    paymentStatus: client?.paymentStatus || 'Pending',
-    notes: client?.notes || ''
-  });
+  const [formData, setFormData] = useState(() => Object.fromEntries([
+    ['id', client?.id || ''],
+    ...CLIENT_COLUMNS.map(([key]) => [key, client?.[key] || ''])
+  ]));
 
   const handleSubmit = (e) => {
     e.preventDefault();
-    onSave({
-      ...formData,
-      amount: Number(formData.amount) || 0
-    });
+    onSave({ ...formData, name: formData.applicantName, phone: formData.mobileNo, pangst: formData.gstNo || formData.panNo, dueDate: formData.renewalDate || formData.validUptoDate || formData.bgExpiryDate || formData.issueDate || '', service: 'Registration', paymentStatus: 'Pending', amount: 0 });
   };
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 backdrop-blur-sm p-4">
-      <div className="bg-white w-full max-w-2xl rounded-3xl shadow-2xl overflow-hidden border border-slate-200 animate-in fade-in zoom-in duration-150">
+      <div className="bg-white w-full max-w-4xl rounded-3xl shadow-2xl overflow-hidden border border-slate-200 animate-in fade-in zoom-in duration-150">
         <div className="bg-slate-900 text-white px-6 py-4 flex items-center justify-between border-b border-slate-800">
           <div className="flex items-center space-x-2">
             <User className="w-5 h-5 text-amber-400" />
             <h3 className="font-bold text-sm sm:text-base">
-              {client ? 'Edit Client Compliance Record' : 'New Client Registration'}
+              {client ? 'Edit Client Registration' : 'New Client Registration'}
             </h3>
           </div>
           <button onClick={onClose} className="text-slate-400 hover:text-white">
@@ -1168,139 +1165,15 @@ function ClientModal({ client, onClose, onSave }) {
           </button>
         </div>
 
-        <form onSubmit={handleSubmit} className="p-6 space-y-4 text-xs">
+        <form onSubmit={handleSubmit} className="p-6 space-y-4 text-xs max-h-[75vh] overflow-y-auto">
+          <p className="rounded-xl bg-amber-50 px-3 py-2 text-amber-900 border border-amber-200">Fields marked * are required. Every other field matches your Excel sheet and is optional.</p>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <div>
-              <label className="block font-bold text-slate-700 mb-1">Client / Firm Name *</label>
-              <input
-                type="text"
-                required
-                value={formData.name}
-                onChange={(e) => setFormData({ ...formData, name: e.target.value })}
-                placeholder="e.g. Kirloskar Heavy Engg Pvt Ltd"
-                className="w-full px-3 py-2 border border-slate-300 rounded-xl focus:ring-2 focus:ring-amber-500 focus:outline-none"
-              />
-            </div>
-            <div>
-              <label className="block font-bold text-slate-700 mb-1">PAN / GSTIN No.</label>
-              <input
-                type="text"
-                value={formData.pangst}
-                onChange={(e) => setFormData({ ...formData, pangst: e.target.value })}
-                placeholder="e.g. 27AAAAA0000A1Z5"
-                className="w-full px-3 py-2 border border-slate-300 rounded-xl focus:ring-2 focus:ring-amber-500 focus:outline-none"
-              />
-            </div>
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <div>
-              <label className="block font-bold text-slate-700 mb-1">WhatsApp Mobile No. *</label>
-              <input
-                type="tel"
-                required
-                value={formData.phone}
-                onChange={(e) => setFormData({ ...formData, phone: e.target.value })}
-                placeholder="e.g. 919876543210"
-                className="w-full px-3 py-2 border border-slate-300 rounded-xl focus:ring-2 focus:ring-amber-500 focus:outline-none"
-              />
-            </div>
-            <div>
-              <label className="block font-bold text-slate-700 mb-1">Email Address</label>
-              <input
-                type="email"
-                value={formData.email}
-                onChange={(e) => setFormData({ ...formData, email: e.target.value })}
-                placeholder="client@domain.com"
-                className="w-full px-3 py-2 border border-slate-300 rounded-xl focus:ring-2 focus:ring-amber-500 focus:outline-none"
-              />
-            </div>
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <div>
-              <label className="block font-bold text-slate-700 mb-1">Service Category *</label>
-              <select
-                value={formData.service}
-                onChange={(e) => setFormData({ ...formData, service: e.target.value })}
-                className="w-full px-3 py-2 border border-slate-300 rounded-xl focus:ring-2 focus:ring-amber-500 focus:outline-none"
-              >
-                <option value="Income Tax Return (ITR)">Income Tax Return (ITR)</option>
-                <option value="GST Return Filing">GST Return Filing</option>
-                <option value="Tax Audit Report">Tax Audit Report</option>
-                <option value="TDS Quarterly Return">TDS Quarterly Return</option>
-                <option value="ROC Annual Return">ROC Annual Return</option>
-                <option value="Advance Tax Payment">Advance Tax Payment</option>
-              </select>
-            </div>
-            <div>
-              <label className="block font-bold text-slate-700 mb-1">Due / Expiry Date *</label>
-              <select
-                value={dueDateOption}
-                onChange={(e) => {
-                  const option = e.target.value;
-                  setDueDateOption(option);
-                  if (option !== 'manual') {
-                    setFormData(current => ({ ...current, dueDate: getDateAfterMonths(Number(option)) }));
-                  }
-                }}
-                className="w-full mb-2 px-3 py-2 border border-slate-300 rounded-xl bg-white focus:ring-2 focus:ring-amber-500 focus:outline-none"
-                aria-label="Due date calculation option"
-              >
-                <option value="manual">Enter a date manually</option>
-                <option value="1">Auto-calculate: 1 month from today</option>
-                <option value="6">Auto-calculate: 6 months from today</option>
-                <option value="12">Auto-calculate: 1 year from today</option>
-              </select>
-              <input
-                type="date"
-                required
-                value={formData.dueDate}
-                onChange={(e) => {
-                  setDueDateOption('manual');
-                  setFormData({ ...formData, dueDate: e.target.value });
-                }}
-                className="w-full px-3 py-2 border border-slate-300 rounded-xl focus:ring-2 focus:ring-amber-500 focus:outline-none"
-              />
-              <p className="mt-1 text-[10px] text-slate-500">Choosing an automatic option calculates the date from today. You can still adjust the date manually.</p>
-            </div>
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <div>
-              <label className="block font-bold text-slate-700 mb-1">Total Fee Amount (₹)</label>
-              <input
-                type="number"
-                min="0"
-                value={formData.amount}
-                onChange={(e) => setFormData({ ...formData, amount: e.target.value })}
-                placeholder="5000"
-                className="w-full px-3 py-2 border border-slate-300 rounded-xl focus:ring-2 focus:ring-amber-500 focus:outline-none"
-              />
-            </div>
-            <div>
-              <label className="block font-bold text-slate-700 mb-1">Payment Status *</label>
-              <select
-                value={formData.paymentStatus}
-                onChange={(e) => setFormData({ ...formData, paymentStatus: e.target.value })}
-                className="w-full px-3 py-2 border border-slate-300 rounded-xl focus:ring-2 focus:ring-amber-500 focus:outline-none"
-              >
-                <option value="Pending">Pending</option>
-                <option value="Partial">Partial</option>
-                <option value="Paid">Paid</option>
-              </select>
-            </div>
-          </div>
-
-          <div>
-            <label className="block font-bold text-slate-700 mb-1">Internal Notes</label>
-            <textarea
-              rows="2"
-              value={formData.notes}
-              onChange={(e) => setFormData({ ...formData, notes: e.target.value })}
-              placeholder="Filing instructions, document links, or payment reference..."
-              className="w-full px-3 py-2 border border-slate-300 rounded-xl focus:ring-2 focus:ring-amber-500 focus:outline-none"
-            />
+            {CLIENT_COLUMNS.map(([key, label, required, type]) => (
+              <div key={key} className={key === 'address' ? 'sm:col-span-2' : ''}>
+                <label className="block font-bold text-slate-700 mb-1">{label}{required ? ' *' : ''}</label>
+                <input type={type || (key === 'emailId' ? 'email' : key === 'mobileNo' ? 'tel' : 'text')} required={Boolean(required)} value={formData[key]} onChange={(e) => setFormData({ ...formData, [key]: e.target.value })} className="w-full px-3 py-2 border border-slate-300 rounded-xl focus:ring-2 focus:ring-amber-500 focus:outline-none" />
+              </div>
+            ))}
           </div>
 
           <div className="pt-4 border-t border-slate-100 flex justify-end space-x-3">
