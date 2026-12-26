@@ -3,11 +3,13 @@ const express = require('express');
 const cors = require('cors');
 const dotenv = require('dotenv');
 const mongoose = require('mongoose');
+const crypto = require('crypto');
 
 dotenv.config();
 
 const app = express();
 const PORT = process.env.PORT || 5001;
+let databaseConnected = false;
 const allowedOrigins = (process.env.CORS_ORIGIN || 'http://localhost:5173,http://localhost:5174')
   .split(',')
   .map(origin => origin.trim())
@@ -24,7 +26,14 @@ app.use(cors({
 app.use(express.json());
 
 app.get('/api/health', (req, res) => {
-  res.json({ success: true, status: 'ok' });
+  res.status(databaseConnected ? 200 : 503).json({ success: databaseConnected, status: databaseConnected ? 'ok' : 'database-unavailable' });
+});
+
+// Keep authentication available when Atlas is temporarily unreachable; all data routes
+// return an explicit service status instead of causing the frontend proxy to fail.
+app.use('/api', (req, res, next) => {
+  if (req.path === '/login' || req.path === '/health' || databaseConnected) return next();
+  return res.status(503).json({ success: false, message: 'Database unavailable. The server is retrying its MongoDB connection.' });
 });
 
 const schemaOptions = { versionKey: false };
@@ -57,6 +66,58 @@ const whatsappLogSchema = new mongoose.Schema({
 const Client = mongoose.model('Client', clientSchema);
 const FssaiRecord = mongoose.model('FssaiRecord', fssaiSchema);
 const WhatsappLog = mongoose.model('WhatsappLog', whatsappLogSchema);
+
+// Dynamic licence register.  The module list is data, not a collection of routes/pages.
+const MODULE_SEED = [
+  ['A','FSSAI','FIRM NAME|APPLICANT NAME|ADDRESS|ACTIVITY|EMAIL ID|MOBILE NO.|USER ID|PASSWORD|ISSUE DATE|VALID DATE|REGISTRATION TYPE'],
+  ['A','POLLUTION','FIRM NAME|APPLICANT NAME|ACTIVITY|ADDRESS|EMAIL ID|MOBILE NO.|USER ID|PASSWORD|VALID DATE|TYPE ESTABLISH/OPERATE/RENEWAL|CATEGORY- RED/ORANGE/GREEN/WHITE'],
+  ['A','UDYAM','FIRM NAME|APPLICANT NAME|ACTIVITY|ADDRESS|EMAIL ID|MOBILE NO.|UDYAM NO.'],
+  ['A','BANK GUARANTEE','FIRM NAME|APPLICANT NAME|ACTIVITY|ADDRESS|EMAIL ID|MOBILE NO.|USER ID|PASSWORD|BG NO.|BG AMOUNT|ISSUE DATE|VALID DATE'],
+  ['A','SHOP ACT','APPLICANT NAME|FIRM NAME|ACTIVITY|ADDRESS|EMAIL ID|MOBILE NO.|USER ID|PASSWORD|VALIDITY'],
+  ['A','FACTORY LIST','APPLICANT NAME|FIRM NAME|ACTIVITY|ADDRESS|EMAIL ID|MOBILE NO.|USER ID|PASSWORD|VALIDITY'],
+  ['A','PSI-2019 FINAL','APPLICANT NAME|FIRM NAME|ACTIVITY|ADDRESS|EMAIL ID|MOBILE NO.|PASSWORD'],
+  ['A','PSI EC LIST','APPLICANT NAME|FIRM NAME|ACTIVITY|ADDRESS|EMAIL ID|MOBILE NO.|USER ID|PASSWORD|EC NO.'],
+  ['A','GST IT PT','APPLICANT NAME|FIRM NAME|ACTIVITY|ADDRESS|EMAIL ID|MOBILE NO.|USER ID|PASSWORD|EC NO.'],
+  ['A','MAITRI OLD','APPLICANT NAME|FIRM NAME|ACTIVITY|ADDRESS|EMAIL ID|MOBILE NO.|USER ID|PASSWORD'],
+  ['A','MAITRI NEW','APPLICANT NAME|FIRM NAME|ACTIVITY|ADDRESS|MOBILE NO.|USER ID|PASSWORD'],
+  ['A','MIDC','APPLICANT NAME|FIRM NAME|ACTIVITY|ADDRESS|EMAIL ID|MOBILE NO.|USER ID|PASSWORD'],
+  ['B','CMEGP','APPLICANT NAME|FIRM NAME|ACTIVITY|ADDRESS|EMAIL ID|MOBILE NO.|USER ID|PASSWORD|YEAR|BANK NAME|CURRENT STATUS'],
+  ['B','PMEGP','APPLICANT NAME|FIRM NAME|ACTIVITY|ADDRESS|EMAIL ID|MOBILE NO.|USER ID|PASSWORD|YEAR|BANK NAME|CURRENT STATUS'],
+  ['B','PMFME','APPLICANT NAME|FIRM NAME|ACTIVITY|ADDRESS|EMAIL ID|MOBILE NO.|USER ID|PASSWORD|YEAR|BANK NAME|CURRENT STATUS'],
+  ['B','AIF','APPLICANT NAME|FIRM NAME|ACTIVITY|ADDRESS|EMAIL ID|MOBILE NO.|USER ID|PASSWORD'],
+  ['B','CM FOOD','APPLICANT NAME|FIRM NAME|ACTIVITY|ADDRESS|EMAIL ID|MOBILE NO.|USER ID|PASSWORD|YEAR|BANK NAME|CURRENT STATUS'],
+  ['B','ANNASAHEB PATIL','APPLICANT NAME|FIRM NAME|ACTIVITY|ADDRESS|EMAIL ID|MOBILE NO.|USER ID|PASSWORD|YEAR|CURRENT STATUS'],
+  ['B','OBC','APPLICANT NAME|FIRM NAME|ACTIVITY|ADDRESS|EMAIL ID|MOBILE NO.|USER ID|PASSWORD|YEAR|CURRENT STATUS'],
+  ['B','VJNT','APPLICANT NAME|FIRM NAME|ACTIVITY|ADDRESS|EMAIL ID|MOBILE NO.|USER ID|PASSWORD|YEAR|CURRENT STATUS'],
+  ['B','NLM','APPLICANT NAME|FIRM NAME|ACTIVITY|ADDRESS|EMAIL ID|MOBILE NO.|USER ID|CURRENT STATUS'],
+  ['B','AHIDF','APPLICANT NAME|FIRM NAME|ACTIVITY|ADDRESS|EMAIL ID|MOBILE NO.|USER ID|CURRENT STATUS'],
+  ['B','GST','APPLICANT NAME|FIRM NAME|ACTIVITY|ADDRESS|EMAIL ID|MOBILE NO.|GST NUMBER|USER ID|PASSWORD'],
+  ['B','PENDING WORK','APPLICANT NAME|FIRM NAME|ACTIVITY|WORK TYPE|ADDRESS|EMAIL ID|MOBILE NO.|STATUS']
+];
+const keyFor = value => value.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '');
+const isSensitive = column => /USER ID|PASSWORD/i.test(column);
+const fieldType = column => /DATE|VALIDITY/i.test(column) ? 'date' : /EMAIL/i.test(column) ? 'email' : /MOBILE|PHONE/i.test(column) ? 'phone' : /AMOUNT/i.test(column) ? 'number' : isSensitive(column) ? 'password' : 'text';
+const moduleSchema = new mongoose.Schema({ key: { type: String, unique: true }, name: String, group: String, description: String, icon: String, isSystemProtected: { type: Boolean, default: true }, isArchived: { type: Boolean, default: false } }, schemaOptions);
+const fieldSchema = new mongoose.Schema({ moduleId: mongoose.Schema.Types.ObjectId, fieldKey: String, excelColumnName: String, label: String, type: String, required: Boolean, options: [String], order: Number, enabled: { type: Boolean, default: true }, isSensitive: Boolean }, schemaOptions);
+const recordSchema = new mongoose.Schema({ recordId: { type: String, unique: true, index: true }, clientId: Number, moduleId: mongoose.Schema.Types.ObjectId, values: mongoose.Schema.Types.Mixed, rawExcelData: mongoose.Schema.Types.Mixed, credentialsEncrypted: mongoose.Schema.Types.Mixed, computedStatus: String, archived: { type: Boolean, default: false }, auditMeta: mongoose.Schema.Types.Mixed }, { ...schemaOptions, timestamps: true });
+const renewalSchema = new mongoose.Schema({ recordId: String, previousValidDate: String, renewalDate: String, notes: String }, { ...schemaOptions, timestamps: true });
+const notificationSchema = new mongoose.Schema({ recordId: String, threshold: String, channel: String, status: String, message: String }, { ...schemaOptions, timestamps: true });
+const activitySchema = new mongoose.Schema({ action: String, entity: String, entityId: String, actor: String, meta: mongoose.Schema.Types.Mixed }, { ...schemaOptions, timestamps: true });
+const LicenceModule = mongoose.model('LicenceModule', moduleSchema);
+const CustomFieldDefinition = mongoose.model('CustomFieldDefinition', fieldSchema);
+const LicenceRecord = mongoose.model('LicenceRecord', recordSchema);
+const RenewalHistory = mongoose.model('RenewalHistory', renewalSchema);
+const Notification = mongoose.model('Notification', notificationSchema);
+const ActivityLog = mongoose.model('ActivityLog', activitySchema);
+const User = mongoose.model('User', new mongoose.Schema({ username: { type: String, unique: true }, name: String, role: String, passwordHash: String, isActive: { type: Boolean, default: true } }, { ...schemaOptions, timestamps: true }));
+const Attachment = mongoose.model('Attachment', new mongoose.Schema({ recordId: String, clientId: Number, fileName: String, mimeType: String, storageKey: String, uploadedBy: String }, { ...schemaOptions, timestamps: true }));
+const encryptionKey = () => crypto.createHash('sha256').update(process.env.CREDENTIAL_ENCRYPTION_KEY || process.env.MONGODB_URI || 'change-me').digest();
+function encrypt(value) { const iv = crypto.randomBytes(12); const cipher = crypto.createCipheriv('aes-256-gcm', encryptionKey(), iv); const encrypted = Buffer.concat([cipher.update(String(value), 'utf8'), cipher.final()]); return { iv: iv.toString('base64'), tag: cipher.getAuthTag().toString('base64'), value: encrypted.toString('base64') }; }
+function statusFor(values) { const date = Object.entries(values).find(([k]) => /VALID DATE|VALIDITY/i.test(k))?.[1]; if (!date) return 'ACTIVE'; const diff = Math.ceil((new Date(date).setHours(0,0,0,0) - new Date().setHours(0,0,0,0)) / 86400000); return Number.isNaN(diff) ? 'ACTIVE' : diff < 0 ? 'EXPIRED' : diff <= 30 ? 'EXPIRING' : 'ACTIVE'; }
+function publicRecord(record, fields) { const values = { ...(record.values || {}) }; fields.filter(f => f.isSensitive).forEach(f => { if (record.credentialsEncrypted?.[f.fieldKey]) values[f.excelColumnName] = '••••••••'; }); return { ...record.toObject(), values, rawExcelData: values, credentialsEncrypted: undefined }; }
+async function audit(action, entity, entityId, meta = {}) { await ActivityLog.create({ action, entity, entityId: String(entityId), actor: 'authenticated-user', meta }); }
+async function queueExpiryNotifications(record, values) { const date = Object.entries(values).find(([key]) => /VALID DATE|VALIDITY/i.test(key))?.[1]; if (!date) return; const days = Math.ceil((new Date(date).setHours(0,0,0,0) - new Date().setHours(0,0,0,0)) / 86400000); const threshold = days < 0 ? 'expired' : String(days); if (!['30', '15', '7', '1', 'expired'].includes(threshold)) return; for (const channel of ['email', 'whatsapp']) await Notification.updateOne({ recordId: record.recordId, threshold, channel }, { $setOnInsert: { recordId: record.recordId, threshold, channel, status: 'pending', message: `${record.computedStatus} licence alert` } }, { upsert: true }); }
+async function seedModules() { for (const [group, name, source] of MODULE_SEED) { const key = keyFor(name); const module = await LicenceModule.findOneAndUpdate({ key }, { $setOnInsert: { key, name, group, description: `${name} register`, icon: 'FileSpreadsheet', isSystemProtected: true } }, { upsert: true, new: true }); for (const [order, excelColumnName] of source.split('|').entries()) { await CustomFieldDefinition.updateOne({ moduleId: module._id, excelColumnName }, { $setOnInsert: { moduleId: module._id, fieldKey: keyFor(excelColumnName), excelColumnName, label: excelColumnName, type: fieldType(excelColumnName), required: false, options: [], order, enabled: true, isSensitive: isSensitive(excelColumnName) } }, { upsert: true }); } } }
 
 function getWhatsAppRecipient(phone) {
   const digits = String(phone || '').replace(/\D/g, '');
@@ -106,6 +167,7 @@ async function sendWhatsAppTextMessage(to, body) {
 app.post('/api/login', (req, res) => {
   const { username, password } = req.body;
   if (username === 'marutiteli' && password === 'admin123') {
+    audit('login', 'user', username).catch(error => console.error('Audit log failed:', error.message));
     return res.json({
       success: true,
       user: { name: 'Maruti Teli', role: 'Owner / Senior Consultant' },
@@ -246,6 +308,45 @@ app.get('/api/whatsapp/logs', async (req, res, next) => {
   } catch (error) { next(error); }
 });
 
+// ================= DYNAMIC LICENCE REGISTER APIs =================
+app.get('/api/forms', async (req, res, next) => {
+  try {
+    const modules = await LicenceModule.find({ isArchived: req.query.archived === 'true' }).sort({ group: 1, name: 1 }).lean();
+    const counts = await LicenceRecord.aggregate([{ $match: { archived: false } }, { $group: { _id: '$moduleId', count: { $sum: 1 } } }]);
+    const countMap = new Map(counts.map(item => [String(item._id), item.count]));
+    res.json({ success: true, data: modules.map(item => ({ ...item, recordCount: countMap.get(String(item._id)) || 0 })) });
+  } catch (error) { next(error); }
+});
+app.post('/api/forms', async (req, res, next) => {
+  try {
+    const { name, group = 'Custom', description = '', fields = [] } = req.body;
+    if (!name || !Array.isArray(fields) || !fields.length) return res.status(400).json({ success: false, message: 'A form name and at least one field are required.' });
+    const key = keyFor(name);
+    if (await LicenceModule.exists({ key })) return res.status(409).json({ success: false, message: 'A form with this name already exists.' });
+    const module = await LicenceModule.create({ key, name, group, description, isSystemProtected: false });
+    await CustomFieldDefinition.insertMany(fields.map((field, order) => ({ moduleId: module._id, fieldKey: field.fieldKey || keyFor(field.excelColumnName || field.label), excelColumnName: field.excelColumnName || field.label, label: field.label || field.excelColumnName, type: field.type || 'text', required: Boolean(field.required), options: field.options || [], order, enabled: field.enabled !== false, isSensitive: Boolean(field.isSensitive) })));
+    await audit('create', 'licenceModule', module._id);
+    res.status(201).json({ success: true, data: module });
+  } catch (error) { next(error); }
+});
+app.get('/api/forms/:key/schema', async (req, res, next) => {
+  try { const module = await LicenceModule.findOne({ key: req.params.key }).lean(); if (!module) return res.status(404).json({ success: false, message: 'Form not found.' }); const fields = await CustomFieldDefinition.find({ moduleId: module._id, enabled: true }).sort({ order: 1 }).lean(); res.json({ success: true, data: { ...module, fields } }); } catch (error) { next(error); }
+});
+app.put('/api/forms/:key/archive', async (req, res, next) => { try { const module = await LicenceModule.findOneAndUpdate({ key: req.params.key }, { isArchived: true }, { new: true }); if (!module) return res.status(404).json({ success: false, message: 'Form not found.' }); await audit('archive', 'licenceModule', module._id); res.json({ success: true, data: module }); } catch (error) { next(error); } });
+app.put('/api/forms/:key/restore', async (req, res, next) => { try { const module = await LicenceModule.findOneAndUpdate({ key: req.params.key }, { isArchived: false }, { new: true }); if (!module) return res.status(404).json({ success: false, message: 'Form not found.' }); await audit('restore', 'licenceModule', module._id); res.json({ success: true, data: module }); } catch (error) { next(error); } });
+app.get('/api/forms/:key/records', async (req, res, next) => {
+  try { const module = await LicenceModule.findOne({ key: req.params.key }); if (!module) return res.status(404).json({ success: false, message: 'Form not found.' }); const fields = await CustomFieldDefinition.find({ moduleId: module._id }).sort({ order: 1 }).lean(); const query = { moduleId: module._id, archived: req.query.archived === 'true' }; if (req.query.status) query.computedStatus = req.query.status; if (req.query.q) query.$or = [{ 'values.FIRM NAME': new RegExp(req.query.q, 'i') }, { 'values.APPLICANT NAME': new RegExp(req.query.q, 'i') }]; const page = Math.max(Number(req.query.page) || 1, 1); const limit = Math.min(Number(req.query.limit) || 50, 200); const [records, total] = await Promise.all([LicenceRecord.find(query).sort({ updatedAt: -1 }).skip((page - 1) * limit).limit(limit), LicenceRecord.countDocuments(query)]); res.json({ success: true, data: records.map(r => publicRecord(r, fields)), total, page, limit }); } catch (error) { next(error); }
+});
+app.post('/api/forms/:key/records', async (req, res, next) => {
+  try { const module = await LicenceModule.findOne({ key: req.params.key }); if (!module) return res.status(404).json({ success: false, message: 'Form not found.' }); const fields = await CustomFieldDefinition.find({ moduleId: module._id, enabled: true }).lean(); const values = req.body.values || req.body; const missing = fields.find(f => f.required && !String(values[f.excelColumnName] || '').trim()); if (missing) return res.status(400).json({ success: false, message: `${missing.label} is required.` }); const credentialsEncrypted = {}; fields.filter(f => f.isSensitive && values[f.excelColumnName]).forEach(f => { credentialsEncrypted[f.fieldKey] = encrypt(values[f.excelColumnName]); values[f.excelColumnName] = undefined; }); const record = await LicenceRecord.create({ recordId: crypto.randomUUID(), clientId: req.body.clientId || undefined, moduleId: module._id, values, rawExcelData: { ...values }, credentialsEncrypted, computedStatus: statusFor(values), auditMeta: { source: req.body.source || 'manual' } }); await queueExpiryNotifications(record, values); await audit('create', 'licenceRecord', record.recordId, { module: module.key }); res.status(201).json({ success: true, data: publicRecord(record, fields) }); } catch (error) { next(error); }
+});
+app.put('/api/forms/:key/records/:recordId', async (req, res, next) => { try { const module = await LicenceModule.findOne({ key: req.params.key }); const fields = await CustomFieldDefinition.find({ moduleId: module?._id }).lean(); if (!module) return res.status(404).json({ success: false, message: 'Form not found.' }); const record = await LicenceRecord.findOne({ recordId: req.params.recordId, moduleId: module._id }); if (!record) return res.status(404).json({ success: false, message: 'Record not found.' }); const values = { ...(record.values || {}), ...(req.body.values || req.body) }; fields.filter(f => f.isSensitive).forEach(f => { const nextValue = (req.body.values || req.body)[f.excelColumnName]; if (nextValue && nextValue !== '••••••••') { record.credentialsEncrypted[f.fieldKey] = encrypt(nextValue); values[f.excelColumnName] = undefined; } }); record.values = values; record.rawExcelData = { ...values }; record.computedStatus = statusFor(values); record.clientId = req.body.clientId ?? record.clientId; await record.save(); await audit('update', 'licenceRecord', record.recordId); res.json({ success: true, data: publicRecord(record, fields) }); } catch (error) { next(error); } });
+app.put('/api/forms/:key/records/:recordId/:action', async (req, res, next) => { try { if (!['archive', 'restore'].includes(req.params.action)) return res.status(400).json({ success: false, message: 'Action must be archive or restore.' }); const record = await LicenceRecord.findOneAndUpdate({ recordId: req.params.recordId }, { archived: req.params.action === 'archive' }, { new: true }); if (!record) return res.status(404).json({ success: false, message: 'Record not found.' }); await audit(req.params.action, 'licenceRecord', record.recordId); res.json({ success: true, data: record }); } catch (error) { next(error); } });
+app.delete('/api/forms/:key/records/:recordId', async (req, res, next) => { try { const module = await LicenceModule.findOne({ key: req.params.key }); if (!module) return res.status(404).json({ success: false, message: 'Form not found.' }); const record = await LicenceRecord.findOneAndDelete({ recordId: req.params.recordId, moduleId: module._id }); if (!record) return res.status(404).json({ success: false, message: 'Record not found.' }); await audit('delete', 'licenceRecord', record.recordId, { module: module.key }); res.json({ success: true, message: 'Record permanently deleted.' }); } catch (error) { next(error); } });
+app.post('/api/forms/:key/import', async (req, res, next) => { try { const module = await LicenceModule.findOne({ key: req.params.key }); if (!module || !Array.isArray(req.body.rows)) return res.status(400).json({ success: false, message: 'A valid form and rows are required.' }); const fields = await CustomFieldDefinition.find({ moduleId: module._id }).lean(); const results = []; for (const [index, row] of req.body.rows.entries()) { const duplicate = await LicenceRecord.exists({ moduleId: module._id, rawExcelData: row }); if (duplicate) { results.push({ row: index + 2, status: 'duplicate' }); continue; } const values = { ...row }, credentialsEncrypted = {}; fields.filter(f => f.isSensitive && values[f.excelColumnName]).forEach(f => { credentialsEncrypted[f.fieldKey] = encrypt(values[f.excelColumnName]); values[f.excelColumnName] = undefined; }); await LicenceRecord.create({ recordId: crypto.randomUUID(), moduleId: module._id, values, rawExcelData: row, credentialsEncrypted, computedStatus: statusFor(values), auditMeta: { source: 'excel-import' } }); results.push({ row: index + 2, status: 'imported' }); } await audit('create', 'excelImport', module.key, { results }); res.json({ success: true, results }); } catch (error) { next(error); } });
+app.get('/api/dashboard/licences', async (req, res, next) => { try { const [total, active, expired, expiring, distribution, activity] = await Promise.all([LicenceRecord.countDocuments({ archived: false }), LicenceRecord.countDocuments({ archived: false, computedStatus: 'ACTIVE' }), LicenceRecord.countDocuments({ archived: false, computedStatus: 'EXPIRED' }), LicenceRecord.countDocuments({ archived: false, computedStatus: 'EXPIRING' }), LicenceRecord.aggregate([{ $match: { archived: false } }, { $group: { _id: '$moduleId', count: { $sum: 1 } } }]), ActivityLog.find().sort({ createdAt: -1 }).limit(8).lean()]); res.json({ success: true, data: { total, active, expired, expiring, distribution, activity } }); } catch (error) { next(error); } });
+app.get('/api/notifications', async (req, res, next) => { try { res.json({ success: true, data: await Notification.find({ status: { $ne: 'sent' } }).sort({ createdAt: -1 }).lean() }); } catch (error) { next(error); } });
+
 app.use((error, req, res, next) => {
   console.error(error);
   if (error.name === 'ValidationError') {
@@ -258,20 +359,30 @@ app.use((error, req, res, next) => {
 });
 
 // Start Server
-async function startServer() {
+async function connectDatabase() {
   if (!process.env.MONGODB_URI) {
-    throw new Error('MONGODB_URI is required. Add it to server/.env before starting the server.');
+    console.error('MONGODB_URI is required. Add it to server/.env before starting the server.');
+    return;
   }
-  await mongoose.connect(process.env.MONGODB_URI, { serverSelectionTimeoutMS: 10000 });
-  console.log(`MongoDB connected: ${mongoose.connection.name}`);
+  try {
+    await mongoose.connect(process.env.MONGODB_URI, { serverSelectionTimeoutMS: 10000 });
+    await seedModules();
+    databaseConnected = true;
+    console.log(`MongoDB connected: ${mongoose.connection.name}`);
+  } catch (error) {
+    databaseConnected = false;
+    console.error(`MongoDB unavailable: ${error.message}. Retrying in 30 seconds.`);
+    setTimeout(connectDatabase, 30000);
+  }
+}
+
+function startServer() {
   const whatsappConfigured = Boolean(process.env.WHATSAPP_ACCESS_TOKEN && process.env.WHATSAPP_PHONE_NUMBER_ID);
   console.log(`WhatsApp Cloud API configuration: ${whatsappConfigured ? 'ready' : 'not configured'}`);
   app.listen(PORT, () => {
     console.log(`Maruti Teli Backend Server Running on http://localhost:${PORT}`);
   });
+  connectDatabase();
 }
 
-startServer().catch(error => {
-  console.error('Unable to start server:', error.message);
-  process.exit(1);
-});
+startServer();

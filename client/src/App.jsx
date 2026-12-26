@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo, useRef } from 'react';
+import { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import * as XLSX from 'xlsx';
 import {
   Users,
@@ -124,6 +124,8 @@ export default function App() {
   const [clients, setClients] = useState([]);
   const [fssaiRecords, setFssaiRecords] = useState([]);
   const [whatsappLogs, setWhatsappLogs] = useState([]);
+  const [licenceModules, setLicenceModules] = useState([]);
+  const [licenceDashboard, setLicenceDashboard] = useState(null);
 
   const [showPasswordsMap, setShowPasswordsMap] = useState({});
 
@@ -133,6 +135,7 @@ export default function App() {
 
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingClient, setEditingClient] = useState(null);
+  const [isNewMenuOpen, setIsNewMenuOpen] = useState(false);
 
   const [isFssaiModalOpen, setIsFssaiModalOpen] = useState(false);
   const [editingFssai, setEditingFssai] = useState(null);
@@ -144,14 +147,16 @@ export default function App() {
   useEffect(() => subscribeToApiLoading(setIsApiLoading), []);
 
   useEffect(() => {
+    if (!isAuthenticated) return undefined;
     let isCurrent = true;
 
-    Promise.all([api.getClients(), api.getFssaiRecords(), api.getWhatsappLogs()])
-      .then(([clientData, fssaiData, logData]) => {
+    // WhatsApp activity is optional and must not block the dashboard or licence register.
+    Promise.all([api.getClients(), api.getFssaiRecords()])
+      .then(([clientData, fssaiData]) => {
         if (!isCurrent) return;
         setClients(clientData);
         setFssaiRecords(fssaiData);
-        setWhatsappLogs(logData);
+        setWhatsappLogs([]);
       })
       .catch((error) => {
         if (isCurrent) {
@@ -162,7 +167,14 @@ export default function App() {
     return () => {
       isCurrent = false;
     };
-  }, []);
+  }, [isAuthenticated]);
+
+  useEffect(() => {
+    if (!isAuthenticated) return;
+    Promise.all([api.getForms(), api.getLicenceDashboard()])
+      .then(([modules, dashboard]) => { setLicenceModules(modules); setLicenceDashboard(dashboard); })
+      .catch(error => setToast({ message: `Could not load licence register: ${error.message}`, type: 'error' }));
+  }, [isAuthenticated]);
 
   const showToast = (message, type = 'info') => {
     setToast({ message, type });
@@ -370,7 +382,7 @@ export default function App() {
     expiring: 'Urgent & due soon',
     payments: 'Payment tracker',
     'whatsapp-log': 'WhatsApp activity'
-  }[activeTab];
+  }[activeTab] || licenceModules.find(module => activeTab === `module:${module.key}`)?.name || 'Licence register';
 
 
   // ================= 1. LOGIN SCREEN =================
@@ -424,6 +436,8 @@ export default function App() {
                 <User className="absolute left-3 top-3 text-slate-400 w-4 h-4" />
                 <input
                   type="text"
+                  name="username"
+                  autoComplete="username"
                   required
                   value={username}
                   onChange={(e) => setUsername(e.target.value)}
@@ -438,6 +452,8 @@ export default function App() {
                 <Lock className="absolute left-3 top-3 text-slate-400 w-4 h-4" />
                 <input
                   type={showPassword ? 'text' : 'password'}
+                  name="password"
+                  autoComplete="current-password"
                   required
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
@@ -507,7 +523,7 @@ export default function App() {
           </div>
         </div>
 
-        <nav className="flex-1 py-4 space-y-1 text-xs font-medium">
+        <nav className="flex-1 overflow-y-auto py-4 space-y-1 text-xs font-medium">
           <button
             onClick={() => setActiveTab('dashboard')}
             className={`w-full px-5 py-3 flex items-center gap-3 text-left transition ${activeTab === 'dashboard' ? 'bg-slate-800 text-amber-400 border-l-4 border-amber-400 font-bold' : 'text-slate-400 hover:bg-slate-800 hover:text-white'}`}
@@ -536,6 +552,17 @@ export default function App() {
               {fssaiRecords.length}
             </span>
           </button>
+
+          {['A', 'B', 'Custom'].map(group => (
+            <div key={group} className="pt-2">
+              <p className="px-5 pb-1 text-[9px] font-bold uppercase tracking-[.16em] text-slate-600">{group === 'A' ? 'Group A • Licences & Claims' : group === 'B' ? 'Group B • Subsidies & Work' : 'Custom forms'}</p>
+              {licenceModules.filter(module => module.group === group).map(module => (
+                <button key={module.key} onClick={() => setActiveTab(`module:${module.key}`)} className={`w-full px-5 py-2 flex items-center justify-between text-left transition ${activeTab === `module:${module.key}` ? 'bg-slate-800 text-amber-400 border-l-4 border-amber-400 font-bold' : 'text-slate-400 hover:bg-slate-800 hover:text-white'}`}>
+                  <span className="truncate">{module.name}</span><span className="ml-2 rounded-full bg-slate-800 px-1.5 py-0.5 text-[9px] font-mono">{module.recordCount}</span>
+                </button>
+              ))}
+            </div>
+          ))}
 
           <button
             onClick={() => setActiveTab('expiring')}
@@ -640,6 +667,8 @@ export default function App() {
         {/* BODY VIEWS */}
         <main className="flex-1 space-y-6 overflow-y-auto p-4 sm:p-6 lg:p-8">
 
+          {activeTab.startsWith('module:') && <DynamicModuleView moduleKey={activeTab.slice(7)} onRefreshModules={() => api.getForms().then(setLicenceModules)} onNavigate={setActiveTab} notify={showToast} />}
+
           {/* VIEW 1: DASHBOARD OVERVIEW */}
           {activeTab === 'dashboard' && (
             <div className="space-y-6">
@@ -650,10 +679,10 @@ export default function App() {
                   <div>
                     <p className="text-[10px] font-bold uppercase tracking-[0.18em] text-amber-400">Compliance command centre</p>
                     <h2 className="mt-2 text-2xl font-black tracking-tight sm:text-3xl">Stay ahead of every client deadline.</h2>
-                    <p className="mt-2 max-w-2xl text-sm leading-6 text-slate-300">Monitor critical filings, pending payments and client communication from one professional workspace.</p>
+                    <p className="mt-2 max-w-2xl text-sm leading-6 text-slate-300">Monitor {licenceDashboard?.total || 0} live licence records, critical filings, pending payments and client communication from one professional workspace.</p>
                   </div>
-                  <button onClick={() => { setEditingClient(null); setIsModalOpen(true); }} className="relative inline-flex shrink-0 items-center justify-center gap-2 rounded-xl bg-amber-400 px-4 py-2.5 text-xs font-bold text-slate-950 shadow-lg shadow-amber-500/20 transition hover:bg-amber-300">
-                    <Plus className="h-4 w-4" /> Add client record
+                  <button onClick={() => setIsNewMenuOpen(true)} className="relative inline-flex shrink-0 items-center justify-center gap-2 rounded-xl bg-amber-400 px-4 py-2.5 text-xs font-bold text-slate-950 shadow-lg shadow-amber-500/20 transition hover:bg-amber-300">
+                    <Plus className="h-4 w-4" /> Add new
                   </button>
                 </div>
               </section>
@@ -1152,9 +1181,59 @@ export default function App() {
         />
       )}
 
+      {isNewMenuOpen && <AddNewLicenceModal modules={licenceModules} onClose={() => setIsNewMenuOpen(false)} onOpenModule={(key) => { setIsNewMenuOpen(false); setActiveTab(`module:${key}`); }} onCreate={async (form) => { const created = await api.createForm(form); const modules = await api.getForms(); setLicenceModules(modules); setIsNewMenuOpen(false); setActiveTab(`module:${created.key}`); showToast(`${created.name} was added to the licence menu`, 'success'); }} notify={showToast} />}
+
     </div>
   );
 }
+
+function AddNewLicenceModal({ modules, onClose, onOpenModule, onCreate, notify }) {
+  const [mode, setMode] = useState('licence');
+  const [selectedKey, setSelectedKey] = useState(modules[0]?.key || '');
+  const [name, setName] = useState('');
+  const [group, setGroup] = useState('Custom');
+  const [fieldName, setFieldName] = useState('');
+  const [fields, setFields] = useState([]);
+  const [saving, setSaving] = useState(false);
+  const addField = () => { const label = fieldName.trim(); if (!label) return; if (fields.some(field => field.label.toLowerCase() === label.toLowerCase())) return notify('Each field name must be unique', 'error'); setFields(current => [...current, { label, excelColumnName: label, type: /DATE|VALIDITY/i.test(label) ? 'date' : /EMAIL/i.test(label) ? 'email' : /MOBILE|PHONE/i.test(label) ? 'phone' : /PASSWORD/i.test(label) ? 'password' : 'text', isSensitive: /USER ID|PASSWORD/i.test(label) }]); setFieldName(''); };
+  const create = async event => { event.preventDefault(); if (!name.trim() || !fields.length) return notify('Enter a form name and at least one field', 'error'); setSaving(true); try { await onCreate({ name: name.trim(), group, fields }); } catch (error) { notify(error.message || 'Could not create the form', 'error'); setSaving(false); } };
+  return <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-4 backdrop-blur-sm"><div className="w-full max-w-2xl overflow-hidden rounded-3xl bg-white shadow-2xl"><div className="flex items-center justify-between bg-slate-950 px-6 py-4 text-white"><div><h3 className="font-bold">Add new</h3><p className="mt-0.5 text-xs text-slate-400">Add a licence record or create a reusable register.</p></div><button onClick={onClose} className="rounded-lg p-1 text-slate-300 hover:bg-white/10"><X className="h-5 w-5"/></button></div><div className="border-b px-6 pt-4"><button onClick={() => setMode('licence')} className={`mr-5 border-b-2 pb-3 text-xs font-bold ${mode === 'licence' ? 'border-indigo-600 text-indigo-700' : 'border-transparent text-slate-500'}`}>Add licence</button><button onClick={() => setMode('form')} className={`border-b-2 pb-3 text-xs font-bold ${mode === 'form' ? 'border-indigo-600 text-indigo-700' : 'border-transparent text-slate-500'}`}>Create form</button></div>{mode === 'licence' ? <div className="p-6"><p className="text-sm text-slate-600">Choose an existing register, then add a secure licence record.</p><select value={selectedKey} onChange={event => setSelectedKey(event.target.value)} className="mt-4 w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm"><option value="">Select a licence register…</option>{modules.map(module => <option key={module.key} value={module.key}>{module.group} · {module.name}</option>)}</select><div className="mt-6 flex justify-end gap-2"><button onClick={onClose} className="rounded-xl border px-4 py-2 text-xs font-semibold">Cancel</button><button disabled={!selectedKey} onClick={() => onOpenModule(selectedKey)} className="rounded-xl bg-slate-900 px-4 py-2 text-xs font-bold text-white disabled:opacity-40">Open register</button></div></div> : <form onSubmit={create} className="max-h-[65vh] overflow-y-auto p-6"><div className="grid grid-cols-1 gap-3 sm:grid-cols-3"><label className="sm:col-span-2 text-xs font-bold text-slate-700">Form name<input value={name} onChange={event => setName(event.target.value)} placeholder="e.g. Professional Tax" className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm font-normal"/></label><label className="text-xs font-bold text-slate-700">Group<select value={group} onChange={event => setGroup(event.target.value)} className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm font-normal"><option>Custom</option><option>A</option><option>B</option></select></label></div><div className="mt-5 rounded-2xl border border-slate-200 bg-slate-50 p-4"><p className="text-xs font-bold text-slate-700">Form fields</p><div className="mt-2 flex gap-2"><input value={fieldName} onChange={event => setFieldName(event.target.value)} onKeyDown={event => event.key === 'Enter' && (event.preventDefault(), addField())} placeholder="Exact Excel column name" className="min-w-0 flex-1 rounded-xl border border-slate-300 px-3 py-2 text-sm"/><button type="button" onClick={addField} className="rounded-xl bg-indigo-600 px-3 py-2 text-xs font-bold text-white">Add field</button></div><div className="mt-3 flex flex-wrap gap-2">{fields.map((field, index) => <span key={field.label} className="rounded-full border border-indigo-100 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700">{field.label}<button type="button" onClick={() => setFields(current => current.filter((_, itemIndex) => itemIndex !== index))} className="ml-2 text-red-500">×</button></span>)}{!fields.length && <p className="text-xs text-slate-400">Add fields in the exact order you want them in the form and export.</p>}</div></div><div className="mt-6 flex justify-end gap-2"><button type="button" onClick={onClose} className="rounded-xl border px-4 py-2 text-xs font-semibold">Cancel</button><button disabled={saving} className="rounded-xl bg-slate-900 px-4 py-2 text-xs font-bold text-white disabled:opacity-50">{saving ? 'Creating…' : 'Create form'}</button></div></form>}</div></div>;
+}
+
+function DynamicModuleView({ moduleKey, onRefreshModules, onNavigate, notify }) {
+  const [schema, setSchema] = useState(null);
+  const [records, setRecords] = useState([]);
+  const [editing, setEditing] = useState(null);
+  const [query, setQuery] = useState('');
+  const [status, setStatus] = useState('');
+  const [isLoading, setIsLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
+  const inputRef = useRef(null);
+  const load = useCallback(async () => { setIsLoading(true); setLoadError(''); try { const [nextSchema, result] = await Promise.all([api.getFormSchema(moduleKey), api.getFormRecords(moduleKey, { q: query, ...(status ? { status } : {}) })]); setSchema(nextSchema); setRecords(result.data || []); } catch (error) { setSchema(null); setRecords([]); setLoadError(error.message || 'This register could not be found.'); throw error; } finally { setIsLoading(false); } }, [moduleKey, query, status]);
+  useEffect(() => { const timer = setTimeout(() => { load().catch(() => {}); }, 0); return () => clearTimeout(timer); }, [load]);
+  const save = async (event) => { event.preventDefault(); const values = Object.fromEntries(new FormData(event.currentTarget)); schema.fields.filter(field => field.type === 'checkbox').forEach(field => { values[field.excelColumnName] = event.currentTarget.elements[field.excelColumnName]?.checked || false; }); try { await api.saveFormRecord(moduleKey, { ...(editing || {}), values }); setEditing(null); await load(); onRefreshModules(); notify('Licence record saved securely', 'success'); } catch (error) { notify(error.message, 'error'); } };
+  const importWorkbook = async event => { const file = event.target.files?.[0]; if (!file || !schema) return; const workbook = XLSX.read(await file.arrayBuffer(), { type: 'array' }); const sheet = workbook.Sheets[schema.name]; if (!sheet) return notify(`Sheet “${schema.name}” was not found.`, 'error'); const rows = XLSX.utils.sheet_to_json(sheet, { defval: '' }); const expected = schema.fields.map(field => field.excelColumnName); const missing = expected.filter(column => !Object.keys(rows[0] || {}).includes(column)); if (missing.length) return notify(`Import stopped: missing ${missing.join(', ')}`, 'error'); const result = await api.importFormRows(moduleKey, rows); notify(`${result.results.filter(item => item.status === 'imported').length} rows imported; ${result.results.filter(item => item.status === 'duplicate').length} duplicates skipped.`, 'success'); await load(); onRefreshModules(); event.target.value = ''; };
+  const exportWorkbook = () => { const output = records.map(record => Object.fromEntries(schema.fields.map(field => [field.excelColumnName, record.values?.[field.excelColumnName] || '']))); const sheet = XLSX.utils.json_to_sheet(output, { header: schema.fields.map(field => field.excelColumnName) }); const workbook = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(workbook, sheet, schema.name.slice(0, 31)); XLSX.writeFile(workbook, `${schema.name} register.xlsx`); };
+  const controlFor = field => {
+    const common = { name: field.excelColumnName, required: field.required, defaultValue: editing.values?.[field.excelColumnName] || '', autoComplete: field.isSensitive ? 'new-password' : undefined, className: 'mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-sm font-normal outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-100' };
+    if (field.type === 'textarea') return <textarea {...common} rows="3" />;
+    if (field.type === 'dropdown') return <select {...common}><option value="">Select…</option>{field.options.map(option => <option key={option}>{option}</option>)}</select>;
+    if (field.type === 'checkbox') return <input name={field.excelColumnName} type="checkbox" defaultChecked={Boolean(editing.values?.[field.excelColumnName])} className="mt-2 h-4 w-4 rounded border-slate-300 text-indigo-600" />;
+    return <input {...common} type={field.type === 'phone' ? 'tel' : field.type} placeholder={field.isSensitive && editing.recordId ? 'Leave blank to retain encrypted value' : ''} />;
+  };
+  if (isLoading && !schema) return <div className="rounded-2xl border border-slate-200 bg-white p-6 text-sm text-slate-500">Loading register…</div>;
+  if (!schema) return <div className="rounded-2xl border border-slate-200 bg-white p-8 text-center"><ShieldAlert className="mx-auto h-7 w-7 text-amber-500"/><h3 className="mt-3 font-bold text-slate-800">Register not available</h3><p className="mt-1 text-sm text-slate-500">{loadError || 'No matching register was found.'}</p><button onClick={() => load().catch(() => {})} className="mt-4 rounded-xl bg-slate-900 px-4 py-2 text-xs font-semibold text-white">Try again</button></div>;
+  const expiring = records.filter(record => record.computedStatus === 'EXPIRING').length;
+  const expired = records.filter(record => record.computedStatus === 'EXPIRED').length;
+  return <div className="space-y-4">
+    <section className="overflow-hidden rounded-3xl bg-gradient-to-br from-slate-950 via-slate-900 to-indigo-950 p-6 text-white shadow-xl"><div className="flex flex-wrap items-start justify-between gap-5"><div><span className="rounded-full bg-indigo-400/15 px-2.5 py-1 text-[10px] font-bold uppercase tracking-widest text-indigo-200">Group {schema.group} · licence register</span><h2 className="mt-3 text-2xl font-black tracking-tight">{schema.name}</h2><p className="mt-1 text-sm text-slate-300">{schema.description || 'Manage client registrations in a secure, Excel-compatible workspace.'}</p></div><div className="flex flex-wrap gap-2"><input ref={inputRef} type="file" accept=".xlsx,.xls" onChange={importWorkbook} className="hidden"/><button onClick={() => inputRef.current?.click()} className="rounded-xl border border-white/20 bg-white/10 px-3 py-2 text-xs font-bold hover:bg-white/20">Import Excel</button><button onClick={exportWorkbook} className="rounded-xl border border-white/20 bg-white/10 px-3 py-2 text-xs font-bold hover:bg-white/20">Export Excel</button>{!schema.isSystemProtected && <button onClick={async () => { if (!window.confirm(`Delete ${schema.name}? Its records will be retained as archived data.`)) return; await api.archiveForm(schema.key); await onRefreshModules(); onNavigate('dashboard'); notify('Custom form removed from the menu', 'success'); }} className="rounded-xl border border-red-300/40 bg-red-500/10 px-3 py-2 text-xs font-bold text-red-200 hover:bg-red-500/20">Delete form</button>}<button onClick={() => setEditing({ values: {} })} className="rounded-xl bg-amber-400 px-3 py-2 text-xs font-bold text-slate-950 hover:bg-amber-300"><Plus className="mr-1 inline h-3.5 w-3.5"/>Add record</button></div></div><div className="mt-6 grid grid-cols-3 gap-3"><Metric label="Records" value={records.length}/><Metric label="Expiring" value={expiring} tone="amber"/><Metric label="Expired" value={expired} tone="red"/></div></section>
+    <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm"><div className="flex flex-col gap-3 border-b p-4 sm:flex-row"><div className="relative flex-1"><Search className="absolute left-3 top-2.5 h-4 w-4 text-slate-400"/><input value={query} onChange={event => setQuery(event.target.value)} onKeyDown={event => event.key === 'Enter' && load()} placeholder="Search firm or applicant, then press Enter" className="w-full rounded-xl border border-slate-300 py-2 pl-9 pr-3 text-xs outline-none focus:border-indigo-500"/></div><select value={status} onChange={event => setStatus(event.target.value)} className="rounded-xl border border-slate-300 px-3 py-2 text-xs"><option value="">All statuses</option><option value="ACTIVE">Active</option><option value="EXPIRING">Expiring</option><option value="EXPIRED">Expired</option></select></div><div className="overflow-x-auto"><table className="w-full text-left text-xs"><thead className="bg-slate-50 text-[10px] font-bold uppercase tracking-wide text-slate-500"><tr>{schema.fields.map(field => <th key={field.fieldKey} className="whitespace-nowrap p-3">{field.label}</th>)}<th className="p-3">Status</th><th className="sticky right-0 bg-slate-50 p-3">Actions</th></tr></thead><tbody className="divide-y divide-slate-100">{records.map(record => <tr key={record.recordId} className="hover:bg-indigo-50/30">{schema.fields.map(field => <td key={field.fieldKey} className="max-w-40 truncate p-3 text-slate-700">{record.values?.[field.excelColumnName] || '—'}</td>)}<td className="p-3"><StatusBadge status={record.computedStatus}/></td><td className="sticky right-0 whitespace-nowrap bg-white p-3"><button onClick={() => setEditing(record)} className="mr-2 rounded-lg px-2 py-1 font-semibold text-indigo-700 hover:bg-indigo-50">Edit</button><button onClick={async () => { if (!window.confirm('Permanently delete this record? This cannot be undone.')) return; await api.deleteFormRecord(moduleKey, record.recordId); await load(); onRefreshModules(); notify('Record permanently deleted', 'success'); }} className="rounded-lg px-2 py-1 font-semibold text-red-600 hover:bg-red-50">Delete</button></td></tr>)}{!records.length && <tr><td colSpan={schema.fields.length + 2} className="p-12 text-center text-slate-400">No records match this view. Add a record or import the matching Excel sheet.</td></tr>}</tbody></table></div></div>
+    {editing && <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-4 backdrop-blur-sm"><form onSubmit={save} className="max-h-[88vh] w-full max-w-4xl overflow-y-auto rounded-3xl bg-white shadow-2xl"><div className="sticky top-0 z-10 flex items-center justify-between border-b bg-white px-6 py-4"><div><h3 className="font-bold text-slate-900">{editing.recordId ? 'Edit' : 'New'} {schema.name} record</h3><p className="mt-0.5 text-[11px] text-slate-500">Sensitive credentials are encrypted before database storage.</p></div><button type="button" onClick={() => setEditing(null)} className="rounded-lg p-1 text-slate-500 hover:bg-slate-100"><X className="h-5 w-5"/></button></div><div className="grid grid-cols-1 gap-4 p-6 sm:grid-cols-2">{schema.fields.map(field => <label key={field.fieldKey} className={`text-xs font-bold text-slate-700 ${field.type === 'textarea' ? 'sm:col-span-2' : ''}`}>{field.label}{field.required && <span className="text-red-500"> *</span>}{controlFor(field)}</label>)}</div><div className="sticky bottom-0 flex justify-end gap-2 border-t bg-white px-6 py-4"><button type="button" onClick={() => setEditing(null)} className="rounded-xl border border-slate-300 px-4 py-2 text-xs font-semibold">Cancel</button><button className="rounded-xl bg-slate-900 px-4 py-2 text-xs font-bold text-white">Save record</button></div></form></div>}
+  </div>;
+}
+
+function Metric({ label, value, tone = 'indigo' }) { return <div className={`rounded-2xl border px-4 py-3 ${tone === 'red' ? 'border-red-400/20 bg-red-400/10' : tone === 'amber' ? 'border-amber-400/20 bg-amber-400/10' : 'border-white/10 bg-white/5'}`}><p className="text-[10px] font-bold uppercase tracking-wider text-slate-300">{label}</p><p className="mt-1 text-xl font-black">{value}</p></div>; }
+function StatusBadge({ status }) { const styles = { EXPIRED: 'bg-red-100 text-red-700', EXPIRING: 'bg-amber-100 text-amber-700', ACTIVE: 'bg-emerald-100 text-emerald-700' }; return <span className={`rounded-full px-2 py-1 text-[10px] font-bold ${styles[status] || 'bg-slate-100 text-slate-700'}`}>{status || 'ACTIVE'}</span>; }
 
 // --- CLIENT FORM MODAL COMPONENT ---
 function ClientModal({ client, onClose, onSave }) {
@@ -1283,7 +1362,8 @@ function FssaiModal({ record, onClose, onSave }) {
             <div>
               <label className="block font-bold text-slate-700 mb-1">Village</label>
               <input
-                type="text"
+                type="password"
+                autoComplete="off"
                 value={form.village}
                 onChange={(e) => setForm({ ...form, village: e.target.value })}
                 placeholder="Village"
@@ -1293,7 +1373,8 @@ function FssaiModal({ record, onClose, onSave }) {
             <div>
               <label className="block font-bold text-slate-700 mb-1">Taluka</label>
               <input
-                type="text"
+                type="password"
+                autoComplete="off"
                 value={form.taluka}
                 onChange={(e) => setForm({ ...form, taluka: e.target.value })}
                 placeholder="Taluka"

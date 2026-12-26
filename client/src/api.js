@@ -70,4 +70,17 @@ export const api = {
     body: JSON.stringify({ clientId }),
   }),
   clearWhatsappLogs: () => request('/whatsapp/logs', { method: 'DELETE' }),
+  getForms: async () => (await request('/forms')).data,
+  createForm: async (form) => (await request('/forms', { method: 'POST', body: JSON.stringify(form) })).data,
+  archiveForm: (key) => request(`/forms/${key}/archive`, { method: 'PUT' }),
+  getFormSchema: async (key) => (await request(`/forms/${key}/schema`)).data,
+  getFormRecords: async (key, params = {}) => {
+    const query = new URLSearchParams(params).toString();
+    return (await request(`/forms/${key}/records${query ? `?${query}` : ''}`));
+  },
+  saveFormRecord: async (key, record) => (await request(record.recordId ? `/forms/${key}/records/${record.recordId}` : `/forms/${key}/records`, { method: record.recordId ? 'PUT' : 'POST', body: JSON.stringify(record) })).data,
+  archiveFormRecord: (key, recordId, restore = false) => request(`/forms/${key}/records/${recordId}/${restore ? 'restore' : 'archive'}`, { method: 'PUT' }),
+  deleteFormRecord: (key, recordId) => request(`/forms/${key}/records/${recordId}`, { method: 'DELETE' }),
+  importFormRows: (key, rows) => request(`/forms/${key}/import`, { method: 'POST', body: JSON.stringify({ rows }) }),
+  getLicenceDashboard: async () => (await request('/dashboard/licences')).data,
 };
