@@ -116,12 +116,25 @@ function formatToYYYYMMDD(value) {
   return ymd ? `${ymd[1]}-${ymd[2]}-${ymd[3]}` : '';
 }
 
+function autoFormatDDMMYYYY(raw, prev) {
+  const isDeleting = prev && raw.length < prev.length;
+  if (isDeleting && prev.endsWith('/')) {
+    return raw.slice(0, -1);
+  }
+  const digits = raw.replace(/\D/g, '').slice(0, 8);
+  if (digits.length < 2) return digits;
+  if (digits.length === 2) return isDeleting ? digits : `${digits}/`;
+  if (digits.length < 4) return `${digits.slice(0, 2)}/${digits.slice(2)}`;
+  if (digits.length === 4) return isDeleting ? `${digits.slice(0, 2)}/${digits.slice(2)}` : `${digits.slice(0, 2)}/${digits.slice(2)}/`;
+  return `${digits.slice(0, 2)}/${digits.slice(2, 4)}/${digits.slice(4)}`;
+}
+
 function DateInputDDMMYYYY({ name, value, defaultValue = '', onChange, required = false, className = '' }) {
   const [internal, setInternal] = useState(() => formatToDDMMYYYY(value ?? defaultValue));
   const currentVal = value !== undefined ? formatToDDMMYYYY(value) : internal;
 
   const handleTextChange = (e) => {
-    const next = e.target.value;
+    const next = autoFormatDDMMYYYY(e.target.value, currentVal);
     if (value === undefined) setInternal(next);
     if (onChange) onChange(next);
   };
