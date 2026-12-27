@@ -761,29 +761,33 @@ export default function App() {
               <span className="hidden sm:inline">Trigger Reminders</span>
             </button>
 
-            <input ref={importInputRef} type="file" accept=".xlsx,.xls" onChange={handleExcelImport} className="hidden" />
-            <button
-              onClick={() => importInputRef.current?.click()}
-              className="bg-amber-50 hover:bg-amber-100 text-amber-800 text-xs font-semibold px-3 py-2 rounded-xl border border-amber-200 flex items-center gap-1.5 transition"
-            >
-              <FileSpreadsheet className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">Import Excel</span>
-            </button>
-            <button
-              onClick={exportToExcel}
-              className="bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold px-3 py-2 rounded-xl border border-slate-300 flex items-center gap-1.5 transition"
-            >
-              <FileSpreadsheet className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">Export Excel</span>
-            </button>
+            {!activeTab.startsWith('module:') && activeTab !== 'fssai' && (
+              <>
+                <input ref={importInputRef} type="file" accept=".xlsx,.xls" onChange={handleExcelImport} className="hidden" />
+                <button
+                  onClick={() => importInputRef.current?.click()}
+                  className="bg-amber-50 hover:bg-amber-100 text-amber-800 text-xs font-semibold px-3 py-2 rounded-xl border border-amber-200 flex items-center gap-1.5 transition"
+                >
+                  <FileSpreadsheet className="w-3.5 h-3.5" />
+                  <span className="hidden sm:inline">Import Excel</span>
+                </button>
+                <button
+                  onClick={exportToExcel}
+                  className="bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold px-3 py-2 rounded-xl border border-slate-300 flex items-center gap-1.5 transition"
+                >
+                  <FileSpreadsheet className="w-3.5 h-3.5" />
+                  <span className="hidden sm:inline">Export Excel</span>
+                </button>
 
-            <button
-              onClick={() => { setEditingClient(null); setIsModalOpen(true); }}
-              className="bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold px-3.5 py-2 rounded-xl flex items-center gap-1.5 transition shadow-sm"
-            >
-              <Plus className="w-3.5 h-3.5 text-amber-400" />
-              <span>Add Client</span>
-            </button>
+                <button
+                  onClick={() => { setEditingClient(null); setIsModalOpen(true); }}
+                  className="bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold px-3.5 py-2 rounded-xl flex items-center gap-1.5 transition shadow-sm"
+                >
+                  <Plus className="w-3.5 h-3.5 text-amber-400" />
+                  <span>Add Client</span>
+                </button>
+              </>
+            )}
           </div>
         </header>
 
