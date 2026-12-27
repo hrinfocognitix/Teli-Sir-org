@@ -78,6 +78,7 @@ export const api = {
     const query = new URLSearchParams(params).toString();
     return (await request(`/forms/${key}/records${query ? `?${query}` : ''}`));
   },
+  revealFormCredential: async (key, recordId, fieldKey) => (await request(`/forms/${key}/records/${recordId}/reveal/${fieldKey}`)).data.value,
   saveFormRecord: async (key, record) => (await request(record.recordId ? `/forms/${key}/records/${record.recordId}` : `/forms/${key}/records`, { method: record.recordId ? 'PUT' : 'POST', body: JSON.stringify(record) })).data,
   archiveFormRecord: (key, recordId, restore = false) => request(`/forms/${key}/records/${recordId}/${restore ? 'restore' : 'archive'}`, { method: 'PUT' }),
   deleteFormRecord: (key, recordId) => request(`/forms/${key}/records/${recordId}`, { method: 'DELETE' }),
