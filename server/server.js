@@ -336,7 +336,7 @@ app.get('/api/global-search', async (req, res, next) => {
     if (!query) return res.json({ success: true, data: [] });
     const pattern = new RegExp(query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
     const results = await LicenceRecord.aggregate([
-      { $match: { archived: false, $expr: { $regexMatch: { input: { $toString: '$values' }, regex: pattern } } } },
+      { $match: { archived: false, $expr: { $anyElementTrue: { $map: { input: { $objectToArray: '$values' }, as: 'entry', in: { $regexMatch: { input: { $convert: { input: '$$entry.v', to: 'string', onError: '', onNull: '' } }, regex: pattern } } } } } } },
       { $lookup: { from: 'licencemodules', localField: 'moduleId', foreignField: '_id', as: 'module' } },
       { $unwind: '$module' },
       { $match: { 'module.group': { $in: ['A', 'B', 'C'] }, 'module.isArchived': false } },
