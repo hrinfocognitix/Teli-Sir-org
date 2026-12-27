@@ -39,6 +39,12 @@ const CLIENT_COLUMNS = [
   ['pmfmePassword', 'PMFME PASSWORD'], ['cmegpPmegpId', 'CMEGP/PMEGP ID'], ['cmegpPmegpPassword', 'CMEGP/PMEGP PASSWORD'], ['status', 'STATUS']
 ];
 
+const EXCEL_TITLE_STYLE = {
+  fill: { patternType: 'solid', fgColor: { rgb: '0F172A' } },
+  font: { bold: true, sz: 13, color: { rgb: 'FBBF24' } },
+  alignment: { horizontal: 'center', vertical: 'center' }
+};
+
 const EXCEL_HEADER_STYLE = {
   fill: { patternType: 'solid', fgColor: { rgb: '1E3A5F' } },
   font: { bold: true, color: { rgb: 'FFFFFF' } },
@@ -46,9 +52,20 @@ const EXCEL_HEADER_STYLE = {
   border: { bottom: { style: 'thin', color: { rgb: '0F172A' } } }
 };
 
-function styleExcelHeaders(sheet, headers, rows = []) {
-  headers.forEach((header, column) => {
-    const cell = sheet[XLSX.utils.encode_cell({ r: 0, c: column })];
+function buildExcelSheet(sheetTitle, headers, rows = []) {
+  const aoa = [
+    [sheetTitle],
+    headers,
+    ...rows.map(row => headers.map(header => row?.[header] ?? ''))
+  ];
+  const sheet = XLSX.utils.aoa_to_sheet(aoa);
+  if (headers.length > 1) {
+    sheet['!merges'] = [{ s: { r: 0, c: 0 }, e: { r: 0, c: headers.length - 1 } }];
+  }
+  const titleCell = sheet[XLSX.utils.encode_cell({ r: 0, c: 0 })];
+  if (titleCell) titleCell.s = EXCEL_TITLE_STYLE;
+  headers.forEach((_, column) => {
+    const cell = sheet[XLSX.utils.encode_cell({ r: 1, c: column })];
     if (cell) cell.s = EXCEL_HEADER_STYLE;
   });
   sheet['!cols'] = headers.map((header) => {
@@ -59,7 +76,8 @@ function styleExcelHeaders(sheet, headers, rows = []) {
     }, 0);
     return { wch: Math.min(50, Math.max(16, headerLength + 6, maxCellLength + 3)) };
   });
-  sheet['!rows'] = [{ hpt: 32 }];
+  sheet['!rows'] = [{ hpt: 30 }, { hpt: 32 }];
+  return sheet;
 }
 
 // --- COLOR MATRIX & URGENCY LOGIC ---
@@ -408,9 +426,9 @@ export default function App() {
   };
 
   const exportToExcel = () => {
+    const headers = CLIENT_COLUMNS.map(([, label]) => label);
     const rows = clients.map(client => Object.fromEntries(CLIENT_COLUMNS.map(([key, label]) => [label, client[key] || ''])));
-    const worksheet = XLSX.utils.json_to_sheet(rows, { header: CLIENT_COLUMNS.map(([, label]) => label) });
-    styleExcelHeaders(worksheet, CLIENT_COLUMNS.map(([, label]) => label), rows);
+    const worksheet = buildExcelSheet('Client Records', headers, rows);
     const workbook = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(workbook, worksheet, 'Client Records');
     XLSX.writeFile(workbook, `Maruti_Teli_Client_Records_${new Date().toISOString().slice(0, 10)}.xlsx`);
@@ -1722,7 +1740,7 @@ function DynamicModuleView({ moduleKey, onRefreshModules, onNavigate, notify }) 
   const load = useCallback(async () => { setIsLoading(true); setLoadError(''); try { const [nextSchema, result] = await Promise.all([api.getFormSchema(moduleKey), api.getFormRecords(moduleKey, { q: query, ...(status ? { status } : {}) })]); setSchema(nextSchema); setRecords(result.data || []); } catch (error) { setSchema(null); setRecords([]); setLoadError(error.message || 'This register could not be found.'); throw error; } finally { setIsLoading(false); } }, [moduleKey, query, status]);
   useEffect(() => { const timer = setTimeout(() => { load().catch(() => {}); }, 0); return () => clearTimeout(timer); }, [load]);
   const save = async (event) => { event.preventDefault(); const values = Object.fromEntries(new FormData(event.currentTarget)); schema.fields.filter(field => field.type === 'checkbox').forEach(field => { values[field.excelColumnName] = event.currentTarget.elements[field.excelColumnName]?.checked || false; }); schema.fields.filter(field => field.type === 'date' && /^\d{4}-\d{2}-\d{2}$/.test(String(values[field.excelColumnName] || ''))).forEach(field => { const [year, month, day] = values[field.excelColumnName].split('-'); values[field.excelColumnName] = `${day}/${month}/${year}`; }); const invalidPhone = schema.fields.find(field => field.type === 'phone' && values[field.excelColumnName] && !/^\d{10}$/.test(String(values[field.excelColumnName]).replace(/[\s-]/g, ''))); const invalidDate = schema.fields.find(field => field.type === 'date' && values[field.excelColumnName] && !/^\d{2}\/\d{2}\/\d{4}$/.test(String(values[field.excelColumnName]).trim())); if (invalidPhone) return notify(`${invalidPhone.label} must be exactly 10 digits.`, 'error'); if (invalidDate) return notify(`${invalidDate.label} must use DD/MM/YYYY format.`, 'error'); try { await api.saveFormRecord(moduleKey, { ...(editing || {}), values }); setEditing(null); await load(); onRefreshModules(); notify('Licence record saved securely', 'success'); } catch (error) { notify(error.message, 'error'); } };
-  const importWorkbook = async event => { const file = event.target.files?.[0]; if (!file || !schema) return; const workbook = XLSX.read(await file.arrayBuffer(), { type: 'array' }); const sheet = workbook.Sheets[schema.name]; if (!sheet) return notify(`Sheet “${schema.name}” was not found.`, 'error'); const rows = XLSX.utils.sheet_to_json(sheet, { defval: '' }); const expected = schema.fields.map(field => field.excelColumnName); const missing = expected.filter(column => !Object.keys(rows[0] || {}).includes(column)); if (missing.length) return notify(`Import stopped: missing ${missing.join(', ')}`, 'error'); const result = await api.importFormRows(moduleKey, rows); notify(`${result.results.filter(item => item.status === 'imported').length} rows imported; ${result.results.filter(item => item.status === 'duplicate').length} duplicates skipped.`, 'success'); await load(); onRefreshModules(); event.target.value = ''; };
+  const importWorkbook = async event => { const file = event.target.files?.[0]; if (!file || !schema) return; const workbook = XLSX.read(await file.arrayBuffer(), { type: 'array' }); const sheet = workbook.Sheets[schema.name] || workbook.Sheets[schema.name.slice(0, 31)]; if (!sheet) return notify(`Sheet “${schema.name}” was not found.`, 'error'); const expected = schema.fields.map(field => field.excelColumnName); let rows = XLSX.utils.sheet_to_json(sheet, { defval: '' }); if (expected.some(column => !Object.keys(rows[0] || {}).includes(column))) { const offsetRows = XLSX.utils.sheet_to_json(sheet, { defval: '', range: 1 }); if (expected.every(column => Object.keys(offsetRows[0] || {}).includes(column))) rows = offsetRows; } const missing = expected.filter(column => !Object.keys(rows[0] || {}).includes(column)); if (missing.length) return notify(`Import stopped: missing ${missing.join(', ')}`, 'error'); const result = await api.importFormRows(moduleKey, rows); notify(`${result.results.filter(item => item.status === 'imported').length} rows imported; ${result.results.filter(item => item.status === 'duplicate').length} duplicates skipped.`, 'success'); await load(); onRefreshModules(); event.target.value = ''; };
   const exportWorkbook = async () => {
     const headers = schema.fields.map(field => field.excelColumnName);
     const sensitiveFields = schema.fields.filter(field => field.isSensitive);
@@ -1756,8 +1774,7 @@ function DynamicModuleView({ moduleKey, onRefreshModules, onNavigate, notify }) 
         })
       )
     );
-    const sheet = XLSX.utils.json_to_sheet(output, { header: headers });
-    styleExcelHeaders(sheet, headers, output);
+    const sheet = buildExcelSheet(schema.name, headers, output);
     const workbook = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(workbook, sheet, schema.name.slice(0, 31));
     XLSX.writeFile(workbook, `${schema.name} register.xlsx`);
