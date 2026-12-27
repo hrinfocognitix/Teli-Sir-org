@@ -160,6 +160,7 @@ export default function App() {
   const [editingFssai, setEditingFssai] = useState(null);
 
   const [toast, setToast] = useState(null);
+  const toastTimerRef = useRef(null);
   const [isApiLoading, setIsApiLoading] = useState(false);
   const importInputRef = useRef(null);
 
@@ -274,7 +275,8 @@ export default function App() {
 
   const showToast = (message, type = 'info') => {
     setToast({ message, type });
-    setTimeout(() => setToast(null), 3500);
+    if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = setTimeout(() => setToast(null), 3500);
   };
 
   // --- AUTH HANDLERS ---
@@ -602,9 +604,21 @@ export default function App() {
 
       {/* TOAST NOTIFICATION */}
       {toast && (
-        <div className="fixed top-5 right-5 z-50 flex items-center gap-2 px-4 py-3 rounded-xl shadow-xl text-xs font-semibold text-white bg-slate-900 border border-slate-700 animate-bounce">
-          <BellRing className="w-4 h-4 text-amber-400" />
-          <span>{toast.message}</span>
+        <div
+          role="alert"
+          className={`fixed top-5 right-5 z-[100] flex max-w-sm items-center gap-2.5 rounded-xl border px-4 py-3 text-xs font-semibold text-white shadow-2xl ${
+            toast.type === 'error'
+              ? 'border-red-500/60 bg-red-950/95'
+              : toast.type === 'success'
+              ? 'border-emerald-500/60 bg-emerald-950/95'
+              : 'border-slate-700 bg-slate-900/95'
+          }`}
+        >
+          <BellRing className={`h-4 w-4 shrink-0 ${toast.type === 'error' ? 'text-red-400' : toast.type === 'success' ? 'text-emerald-400' : 'text-amber-400'}`} />
+          <span className="leading-relaxed">{toast.message}</span>
+          <button type="button" onClick={() => setToast(null)} className="ml-1 rounded p-0.5 text-slate-300 hover:bg-white/10 hover:text-white">
+            <X className="h-3.5 w-3.5" />
+          </button>
         </div>
       )}
 
@@ -642,7 +656,7 @@ export default function App() {
               <p className={`mx-3 mb-1 rounded-lg px-3 py-2 text-[9px] font-bold uppercase tracking-[.16em] ${group === 'A' ? 'bg-indigo-100 text-indigo-800' : group === 'B' ? 'bg-emerald-100 text-emerald-800' : group === 'C' ? 'bg-rose-100 text-rose-800' : 'bg-amber-100 text-amber-800'}`}>{group === 'A' ? 'Group A • Licences & Claims' : group === 'B' ? 'Group B • Subsidies & Work' : group === 'C' ? 'Group C • Pending Work' : 'Custom forms'}</p>
               {licenceModules.filter(module => module.group === group).map(module => (
                 <button key={module.key} onClick={() => setActiveTab(module.key === 'fssai' ? 'fssai' : `module:${module.key}`)} className={`w-full px-5 py-2 flex items-center justify-between text-left transition ${(module.key === 'fssai' ? activeTab === 'fssai' : activeTab === `module:${module.key}`) ? 'bg-slate-800 text-amber-400 border-l-4 border-amber-400 font-bold' : 'text-slate-400 hover:bg-slate-800 hover:text-white'}`}>
-                  <span className="truncate">{module.name}</span><span className="ml-2 rounded-full bg-slate-800 px-1.5 py-0.5 text-[9px] font-mono">{module.recordCount}</span>
+                  <span className="truncate">{module.name}</span><span className="ml-2 rounded-full bg-slate-800 px-1.5 py-0.5 text-[9px] font-mono">{module.key === 'fssai' ? module.recordCount + fssaiRecords.length : module.recordCount}</span>
                 </button>
               ))}
             </div>
@@ -1156,104 +1170,146 @@ export default function App() {
                   <h2 className="text-base font-bold text-slate-800">FSSAI License Certificates Issued List</h2>
                   <p className="text-xs text-slate-500">Manage firm FSSAI registrations, renewal tracking, login credentials, and location details.</p>
                 </div>
-                <button
-                  onClick={() => { setEditingFssai(null); setIsFssaiModalOpen(true); }}
-                  className="bg-slate-900 text-white text-xs px-3.5 py-2 rounded-xl font-semibold flex items-center gap-1.5 shadow-sm"
-                >
-                  <Plus className="w-3.5 h-3.5 text-amber-400" />
-                  <span>Add FSSAI Record</span>
-                </button>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    onClick={() => setActiveTab('module:fssai')}
+                    className="border border-slate-300 bg-white text-slate-700 hover:bg-slate-50 text-xs px-3.5 py-2 rounded-xl font-semibold shadow-sm"
+                  >
+                    Open Register Table
+                  </button>
+                  <button
+                    onClick={() => { setEditingFssai(null); setIsFssaiModalOpen(true); }}
+                    className="bg-slate-900 text-white text-xs px-3.5 py-2 rounded-xl font-semibold flex items-center gap-1.5 shadow-sm"
+                  >
+                    <Plus className="w-3.5 h-3.5 text-amber-400" />
+                    <span>Add FSSAI Record</span>
+                  </button>
+                </div>
               </div>
 
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                {fssaiRecords.map(record => {
-                  const isVisible = showPasswordsMap[record.id];
-                  return (
-                    <div key={record.id} className="bg-white border border-slate-200 rounded-2xl p-5 shadow-sm space-y-4 relative">
-                      <div className="flex items-start justify-between">
-                        <div>
-                          <h3 className="font-bold text-slate-900 text-base">{record.firmName}</h3>
-                          {record.address && <p className="text-xs text-slate-500 mt-0.5">{record.address}</p>}
-                          <div className="flex items-center gap-1.5 text-[11px] text-amber-600 font-semibold mt-1">
-                            <MapPin className="w-3.5 h-3.5" />
-                            <span>{record.village}, {record.taluka}, {record.district}</span>
-                          </div>
-                        </div>
+              {allLicenceRecords.some(r => r.moduleKey === 'fssai') && (
+                <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
+                  <div className="px-4 py-3 border-b border-slate-200 bg-slate-50 flex items-center justify-between">
+                    <span className="text-xs font-bold text-slate-700">
+                      FSSAI Register Records ({allLicenceRecords.filter(r => r.moduleKey === 'fssai').length})
+                    </span>
+                    <button onClick={() => setActiveTab('module:fssai')} className="text-xs font-semibold text-indigo-700 hover:text-indigo-900">
+                      Manage / Import / Export →
+                    </button>
+                  </div>
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left border-collapse text-xs">
+                      <thead>
+                        <tr className="border-b border-slate-200 text-slate-500 text-[11px] font-bold uppercase tracking-wider bg-white">
+                          <th className="py-2.5 px-4">Firm Name</th>
+                          <th className="py-2.5 px-4">Applicant</th>
+                          <th className="py-2.5 px-4">Mobile / Email</th>
+                          <th className="py-2.5 px-4">Valid Date</th>
+                          <th className="py-2.5 px-4">Status</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100">
+                        {allLicenceRecords.filter(r => r.moduleKey === 'fssai').map(r => {
+                          const v = r.values || {};
+                          return (
+                            <tr key={r.recordId} className="hover:bg-slate-50">
+                              <td className="py-2.5 px-4 font-bold text-slate-900">{v['FIRM NAME'] || '—'}</td>
+                              <td className="py-2.5 px-4 text-slate-700">{v['APPLICANT NAME'] || '—'}</td>
+                              <td className="py-2.5 px-4 text-slate-600">{v['MOBILE NO.'] || '—'}{v['EMAIL ID'] ? ` · ${v['EMAIL ID']}` : ''}</td>
+                              <td className="py-2.5 px-4 text-slate-600">{v['VALID DATE'] || v['ISSUE DATE'] || '—'}</td>
+                              <td className="py-2.5 px-4"><StatusBadge status={r.computedStatus} /></td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              )}
 
-                        <div className="flex items-center gap-1">
-                          <button
-                            onClick={() => { setEditingFssai(record); setIsFssaiModalOpen(true); }}
-                            className="p-1.5 text-slate-600 hover:bg-slate-100 rounded-lg"
-                            title="Edit Record"
-                          >
-                            <Edit className="w-4 h-4" />
-                          </button>
-                          <button
-                            onClick={() => handleDeleteFssai(record.id)}
-                            className="p-1.5 text-red-600 hover:bg-red-50 rounded-lg"
-                            title="Delete Record"
-                          >
-                            <Trash2 className="w-4 h-4" />
-                          </button>
-                        </div>
-                      </div>
-
-                      <div className="grid grid-cols-2 gap-3 bg-slate-50 p-3 rounded-xl border border-slate-200 text-xs">
-                        <div>
-                          <span className="text-slate-400 block text-[10px] uppercase font-bold">License / User ID</span>
-                          <span className="font-mono font-semibold text-slate-900">{record.licenseNoUserId || 'N/A'}</span>
-                        </div>
-                        <div>
-                          <span className="text-slate-400 block text-[10px] uppercase font-bold">Old FSSAI User-ID</span>
-                          <span className="font-mono text-slate-700">{record.oldFssaiUserId || 'N/A'}</span>
-                        </div>
-                        <div>
-                          <span className="text-slate-400 block text-[10px] uppercase font-bold">Password</span>
-                          <div className="flex items-center gap-1.5">
-                            <span className="font-mono text-slate-800">{isVisible ? record.password : '••••••••'}</span>
-                            <button onClick={() => toggleFssaiPassword(record.id)} className="text-slate-400 hover:text-slate-600">
-                              {isVisible ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
-                            </button>
-                          </div>
-                        </div>
-                        <div>
-                          <span className="text-slate-400 block text-[10px] uppercase font-bold">Mobile No.</span>
-                          <span className="font-semibold text-slate-800">{record.mobNo || 'N/A'}</span>
-                        </div>
-                      </div>
-
-                      <div className="bg-slate-900 text-white p-3 rounded-xl text-xs space-y-1.5">
-                        <div className="flex items-center justify-between">
-                          <span className="text-slate-400">Email ID:</span>
-                          <span className="font-medium">{record.emailId || 'N/A'}</span>
-                        </div>
-                        <div className="flex items-center justify-between">
-                          <span className="text-slate-400">Email Password:</span>
-                          <span className="font-mono">{record.emailPassword || 'N/A'}</span>
-                        </div>
-                      </div>
-
-                      <div className="grid grid-cols-3 gap-2 text-center text-[11px] pt-1">
-                        <div className="bg-slate-50 p-2 rounded-xl border border-slate-200">
-                          <span className="text-slate-400 block text-[10px] font-bold">Issue Date</span>
-                          <span className="font-semibold text-slate-700">{record.issueDate || 'N/A'}</span>
-                        </div>
-                        <div className="bg-slate-50 p-2 rounded-xl border border-slate-200">
-                          <span className="text-slate-400 block text-[10px] font-bold">Valid Upto</span>
-                          <span className="font-semibold text-amber-600">{record.validUpto || 'N/A'}</span>
-                        </div>
-                        <div className="bg-slate-50 p-2 rounded-xl border border-slate-200">
-                          <span className="text-slate-400 block text-[10px] font-bold">Renewal Date</span>
-                          <span className="font-semibold text-red-600">{record.renewalDate || 'N/A'}</span>
-                        </div>
-                      </div>
-
-                      <div className="text-[10px] text-slate-400 text-right pt-1 border-t border-slate-100">
-                        Record Added On: {record.addedDate}
-                      </div>
-                    </div>
-                  );
-                })}
+              <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
+                <div className="px-4 py-3 border-b border-slate-200 bg-slate-50 flex items-center justify-between">
+                  <span className="text-xs font-bold text-slate-700">
+                    FSSAI License Records ({fssaiRecords.length})
+                  </span>
+                </div>
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left border-collapse text-xs">
+                    <thead>
+                      <tr className="border-b border-slate-200 text-slate-500 text-[11px] font-bold uppercase tracking-wider bg-white">
+                        <th className="py-3 px-4">Firm Name &amp; Location</th>
+                        <th className="py-3 px-4">License / User ID</th>
+                        <th className="py-3 px-4">Password</th>
+                        <th className="py-3 px-4">Mobile &amp; Email</th>
+                        <th className="py-3 px-4">Issue / Valid / Renewal</th>
+                        <th className="py-3 px-4 text-right">Actions</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {fssaiRecords.map(record => {
+                        const isVisible = showPasswordsMap[record.id];
+                        return (
+                          <tr key={record.id} className="hover:bg-slate-50 transition">
+                            <td className="py-3 px-4">
+                              <div className="font-bold text-slate-900">{record.firmName}</div>
+                              {record.address && <div className="text-[11px] text-slate-500">{record.address}</div>}
+                              {(record.village || record.taluka || record.district) && (
+                                <div className="text-[11px] text-amber-600 font-semibold mt-0.5">
+                                  {[record.village, record.taluka, record.district].filter(Boolean).join(', ')}
+                                </div>
+                              )}
+                            </td>
+                            <td className="py-3 px-4 font-mono">
+                              <div className="font-semibold text-slate-900">{record.licenseNoUserId || 'N/A'}</div>
+                              {record.oldFssaiUserId && <div className="text-[11px] text-slate-500">Old: {record.oldFssaiUserId}</div>}
+                            </td>
+                            <td className="py-3 px-4 font-mono">
+                              <div className="flex items-center gap-1.5">
+                                <span className="text-slate-800">{isVisible ? (record.password || 'N/A') : '••••••••'}</span>
+                                <button onClick={() => toggleFssaiPassword(record.id)} className="text-slate-400 hover:text-slate-600">
+                                  {isVisible ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                                </button>
+                              </div>
+                            </td>
+                            <td className="py-3 px-4">
+                              <div className="font-semibold text-slate-800">{record.mobNo || 'N/A'}</div>
+                              {record.emailId && <div className="text-[11px] text-slate-500">{record.emailId}</div>}
+                              {record.emailPassword && isVisible && <div className="text-[10px] font-mono text-slate-400">PW: {record.emailPassword}</div>}
+                            </td>
+                            <td className="py-3 px-4 text-[11px] space-y-0.5">
+                              <div><span className="text-slate-400">Issue:</span> <span className="font-semibold text-slate-700">{record.issueDate || 'N/A'}</span></div>
+                              <div><span className="text-slate-400">Valid:</span> <span className="font-semibold text-amber-600">{record.validUpto || 'N/A'}</span></div>
+                              <div><span className="text-slate-400">Renewal:</span> <span className="font-semibold text-red-600">{record.renewalDate || 'N/A'}</span></div>
+                            </td>
+                            <td className="py-3 px-4 text-right whitespace-nowrap space-x-1">
+                              <button
+                                onClick={() => { setEditingFssai(record); setIsFssaiModalOpen(true); }}
+                                className="p-1.5 text-slate-600 hover:bg-slate-100 rounded-lg"
+                                title="Edit Record"
+                              >
+                                <Edit className="w-4 h-4" />
+                              </button>
+                              <button
+                                onClick={() => handleDeleteFssai(record.id)}
+                                className="p-1.5 text-red-600 hover:bg-red-50 rounded-lg"
+                                title="Delete Record"
+                              >
+                                <Trash2 className="w-4 h-4" />
+                              </button>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                      {!fssaiRecords.length && (
+                        <tr>
+                          <td colSpan="6" className="px-4 py-8 text-center text-slate-400">
+                            No direct FSSAI records added yet. Click &ldquo;Add FSSAI Record&rdquo; to add one.
+                          </td>
+                        </tr>
+                      )}
+                    </tbody>
+                  </table>
+                </div>
               </div>
             </div>
           )}
@@ -1748,7 +1804,8 @@ function FssaiModal({ record, onClose, onSave }) {
 
   const handleSubmit = (e) => {
     e.preventDefault();
-    onSave(form);
+    const { id, ...rest } = form;
+    onSave(id ? form : rest);
   };
 
   return (

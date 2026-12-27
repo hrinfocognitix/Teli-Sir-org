@@ -247,10 +247,11 @@ app.get('/api/fssai', async (req, res, next) => {
 
 app.post('/api/fssai', async (req, res, next) => {
   try {
+  const { id: submittedId, ...fssaiData } = req.body;
   const newRecord = await FssaiRecord.create({
-    id: Date.now(),
-    addedDate: new Date().toISOString().split('T')[0],
-    ...req.body
+    ...fssaiData,
+    id: submittedId ? Number(submittedId) : Date.now(),
+    addedDate: fssaiData.addedDate || new Date().toISOString().split('T')[0]
   });
   res.status(201).json({ success: true, message: 'FSSAI License record saved', data: newRecord.toObject() });
   } catch (error) { next(error); }
