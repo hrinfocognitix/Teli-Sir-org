@@ -357,10 +357,10 @@ export default function App() {
   }, [clients]);
 
   const filteredClients = useMemo(() => {
+    const query = searchQuery.trim().toLowerCase();
     return clients.filter(c => {
-      const matchesSearch = c.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
-                            (c.pangst && c.pangst.toLowerCase().includes(searchQuery.toLowerCase())) ||
-                            c.phone.includes(searchQuery);
+      const searchableValues = [c.name, c.applicantName, c.firmName, c.pangst, c.panNo, c.gstNo, c.phone, c.mobileNo, c.emailId, c.address];
+      const matchesSearch = !query || searchableValues.some(value => String(value || '').toLowerCase().includes(query));
 
       if (!matchesSearch) return false;
       if (serviceFilter !== 'ALL' && c.service !== serviceFilter) return false;
@@ -540,24 +540,11 @@ export default function App() {
             <span>All Client Records</span>
           </button>
 
-          <button
-            onClick={() => setActiveTab('fssai')}
-            className={`w-full px-5 py-3 flex items-center justify-between text-left transition ${activeTab === 'fssai' ? 'bg-slate-800 text-amber-400 border-l-4 border-amber-400 font-bold' : 'text-slate-400 hover:bg-slate-800 hover:text-white'}`}
-          >
-            <div className="flex items-center gap-3">
-              <ShieldCheck className="w-4 h-4 text-emerald-400" />
-              <span>FSSAI Certificates</span>
-            </div>
-            <span className="bg-emerald-500/20 text-emerald-300 font-bold px-2 py-0.5 rounded-full text-[10px]">
-              {fssaiRecords.length}
-            </span>
-          </button>
-
           {['A', 'B', 'C', 'Custom'].map(group => (
             <div key={group} className="pt-2">
               <p className={`mx-3 mb-1 rounded-lg px-3 py-2 text-[9px] font-bold uppercase tracking-[.16em] ${group === 'A' ? 'bg-indigo-100 text-indigo-800' : group === 'B' ? 'bg-emerald-100 text-emerald-800' : group === 'C' ? 'bg-rose-100 text-rose-800' : 'bg-amber-100 text-amber-800'}`}>{group === 'A' ? 'Group A • Licences & Claims' : group === 'B' ? 'Group B • Subsidies & Work' : group === 'C' ? 'Group C • Pending Work' : 'Custom forms'}</p>
               {licenceModules.filter(module => module.group === group).map(module => (
-                <button key={module.key} onClick={() => setActiveTab(`module:${module.key}`)} className={`w-full px-5 py-2 flex items-center justify-between text-left transition ${activeTab === `module:${module.key}` ? 'bg-slate-800 text-amber-400 border-l-4 border-amber-400 font-bold' : 'text-slate-400 hover:bg-slate-800 hover:text-white'}`}>
+                <button key={module.key} onClick={() => setActiveTab(module.key === 'fssai' ? 'fssai' : `module:${module.key}`)} className={`w-full px-5 py-2 flex items-center justify-between text-left transition ${(module.key === 'fssai' ? activeTab === 'fssai' : activeTab === `module:${module.key}`) ? 'bg-slate-800 text-amber-400 border-l-4 border-amber-400 font-bold' : 'text-slate-400 hover:bg-slate-800 hover:text-white'}`}>
                   <span className="truncate">{module.name}</span><span className="ml-2 rounded-full bg-slate-800 px-1.5 py-0.5 text-[9px] font-mono">{module.recordCount}</span>
                 </button>
               ))}
@@ -766,7 +753,7 @@ export default function App() {
                     <Search className="absolute left-3 top-2.5 text-slate-400 w-4 h-4" />
                     <input
                       type="text"
-                      placeholder="Search client name, PAN/GST, phone..."
+                      placeholder="Global search: client, firm, mobile, PAN/GST, email..."
                       value={searchQuery}
                       onChange={(e) => setSearchQuery(e.target.value)}
                       className="w-full pl-9 pr-3 py-2 bg-slate-50 border border-slate-300 rounded-xl text-xs focus:ring-2 focus:ring-amber-500 focus:outline-none"
@@ -802,6 +789,10 @@ export default function App() {
                   </div>
                 </div>
 
+                <div className="flex items-center justify-between border-b border-slate-100 bg-slate-50 px-4 py-2 text-[11px] text-slate-600">
+                  <span><strong className="text-slate-900">{filteredClients.length}</strong> of {clients.length} client records shown</span>
+                  {searchQuery && <button onClick={() => setSearchQuery('')} className="font-bold text-indigo-700 hover:text-indigo-900">Clear global search</button>}
+                </div>
                 <div className="overflow-x-auto">
                   <table className="w-full text-left border-collapse">
                     <thead>
