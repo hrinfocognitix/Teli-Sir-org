@@ -69,30 +69,29 @@ const WhatsappLog = mongoose.model('WhatsappLog', whatsappLogSchema);
 
 // Dynamic licence register.  The module list is data, not a collection of routes/pages.
 const MODULE_SEED = [
-  ['A','FSSAI','FIRM NAME|APPLICANT NAME|ADDRESS|ACTIVITY|EMAIL ID|MOBILE NO.|USER ID|PASSWORD|ISSUE DATE|VALID DATE|REGISTRATION TYPE'],
   ['A','POLLUTION','FIRM NAME|APPLICANT NAME|ACTIVITY|ADDRESS|EMAIL ID|MOBILE NO.|USER ID|PASSWORD|DATE|TYPE|CATEGORY'],
   ['A','UDYAM','FIRM NAME|APPLICANT NAME|ACTIVITY|ADDRESS|EMAIL ID|MOBILE NO.|UDYAM NO.|USER ID|PASSWORD|DATE|REGISTRATION TYPE'],
   ['A','BANK GUARANTEE','FIRM NAME|APPLICANT NAME|ACTIVITY|ADDRESS|EMAIL ID|MOBILE NO.|USER ID|PASSWORD|BG NO.|BG AMOUNT|ISSUE DATE|VALID DATE'],
   ['A','SHOP ACT','APPLICANT NAME|FIRM NAME|ACTIVITY|ADDRESS|EMAIL ID|MOBILE NO.|USER ID|PASSWORD|VALIDITY'],
-  ['A','FACTORY LIST','APPLICANT NAME|FIRM NAME|ACTIVITY|ADDRESS|EMAIL ID|MOBILE NO.|USER ID|PASSWORD|VALIDITY'],
-  ['A','PSI-2019 FINAL','APPLICANT NAME|FIRM NAME|ACTIVITY|ADDRESS|EMAIL ID|MOBILE NO.|YEAR|TYPE'],
-  ['A','PSI EC LIST','APPLICANT NAME|FIRM NAME|ACTIVITY|ADDRESS|EMAIL ID|MOBILE NO.|EC NO./DATE|YEAR'],
-  ['A','GST IT PT','APPLICANT NAME|FIRM NAME|ACTIVITY|ADDRESS|EMAIL ID|MOBILE NO.|EC NO./DATE|YEAR|CLAIM TYPE|AMOUNT|SANCTION DATE'],
+  ['A','FACTORY LICENSE LIST','APPLICANT NAME|FIRM NAME|ACTIVITY|ADDRESS|EMAIL ID|MOBILE NO.|USER ID|PASSWORD|VALIDITY'],
+  ['A','GST LIST','APPLICANT NAME|FIRM NAME|ACTIVITY|ADDRESS|EMAIL ID|MOBILE NO.|GST NUMBER|USER ID|PASSWORD'],
   ['A','MAITRI OLD','APPLICANT NAME|FIRM NAME|ACTIVITY|ADDRESS|EMAIL ID|MOBILE NO.|USER ID|PASSWORD'],
   ['A','MAITRI NEW','APPLICANT NAME|FIRM NAME|ACTIVITY|ADDRESS|MOBILE NO.|USER ID|PASSWORD'],
-  ['A','MIDC','APPLICANT NAME|FIRM NAME|ACTIVITY|EMAIL ID|MOBILE NO.|COMMUNICATION ADDRESS|BUSINESS ADDRESS|DATE OF APPLICATION'],
+  ['B','PSI-2019 FINAL','APPLICANT NAME|FIRM NAME|ACTIVITY|ADDRESS|EMAIL ID|MOBILE NO.|YEAR|TYPE'],
+  ['B','PSI EC LIST','APPLICANT NAME|FIRM NAME|ACTIVITY|ADDRESS|EMAIL ID|MOBILE NO.|EC NO./DATE|YEAR'],
+  ['B','GST, IT, PT CLAIM','APPLICANT NAME|FIRM NAME|ACTIVITY|ADDRESS|EMAIL ID|MOBILE NO.|EC NO./DATE|YEAR|CLAIM TYPE|AMOUNT|SANCTION DATE'],
+  ['B','MIDC LIST','APPLICANT NAME|FIRM NAME|ACTIVITY|EMAIL ID|MOBILE NO.|COMMUNICATION ADDRESS|BUSINESS ADDRESS|DATE OF APPLICATION'],
   ['B','CMEGP','APPLICANT NAME|FIRM NAME|ACTIVITY|ADDRESS|EMAIL ID|MOBILE NO.|USER ID|PASSWORD|YEAR|BANK NAME|CURRENT STATUS'],
   ['B','PMEGP','APPLICANT NAME|FIRM NAME|ACTIVITY|ADDRESS|EMAIL ID|MOBILE NO.|USER ID|PASSWORD|YEAR|BANK NAME|CURRENT STATUS'],
   ['B','PMFME','APPLICANT NAME|FIRM NAME|ACTIVITY|ADDRESS|EMAIL ID|MOBILE NO.|USER ID|PASSWORD|YEAR|BANK NAME|CURRENT STATUS'],
   ['B','AIF','APPLICANT NAME|FIRM NAME|ACTIVITY|ADDRESS|EMAIL ID|MOBILE NO.|USER ID|PASSWORD'],
   ['B','CM FOOD','APPLICANT NAME|FIRM NAME|ACTIVITY|ADDRESS|EMAIL ID|MOBILE NO.|USER ID|PASSWORD|YEAR|BANK NAME|CURRENT STATUS'],
-  ['B','ANNASAHEB PATIL','APPLICANT NAME|FIRM NAME|ACTIVITY|ADDRESS|EMAIL ID|MOBILE NO.|USER ID|PASSWORD|YEAR|CURRENT STATUS'],
-  ['B','OBC','APPLICANT NAME|FIRM NAME|ACTIVITY|ADDRESS|EMAIL ID|MOBILE NO.|USER ID|PASSWORD|YEAR|CURRENT STATUS'],
-  ['B','VJNT','APPLICANT NAME|FIRM NAME|ACTIVITY|ADDRESS|EMAIL ID|MOBILE NO.|USER ID|PASSWORD|YEAR|CURRENT STATUS'],
+  ['B','ANNSAHEB PATIL MAHAMANDAL','APPLICANT NAME|FIRM NAME|ACTIVITY|ADDRESS|EMAIL ID|MOBILE NO.|USER ID|PASSWORD|YEAR|CURRENT STATUS'],
+  ['B','OBC MAHAMANDAL','APPLICANT NAME|FIRM NAME|ACTIVITY|ADDRESS|EMAIL ID|MOBILE NO.|USER ID|PASSWORD|YEAR|CURRENT STATUS'],
+  ['B','VJNT MAHAMANDAL','APPLICANT NAME|FIRM NAME|ACTIVITY|ADDRESS|EMAIL ID|MOBILE NO.|USER ID|PASSWORD|YEAR|CURRENT STATUS'],
   ['B','NLM','APPLICANT NAME|FIRM NAME|ACTIVITY|ADDRESS|EMAIL ID|MOBILE NO.|USER ID|CURRENT STATUS'],
   ['B','AHIDF','APPLICANT NAME|FIRM NAME|ACTIVITY|ADDRESS|EMAIL ID|MOBILE NO.|USER ID|CURRENT STATUS'],
-  ['B','GST','APPLICANT NAME|FIRM NAME|ACTIVITY|ADDRESS|EMAIL ID|MOBILE NO.|GST NUMBER|USER ID|PASSWORD'],
-  ['B','PENDING WORK','APPLICANT NAME|FIRM NAME|ACTIVITY|WORK TYPE|ADDRESS|EMAIL ID|MOBILE NO.|STATUS']
+  ['C','PENDING WORK','APPLICANT NAME|FIRM NAME|ACTIVITY|WORK TYPE|ADDRESS|EMAIL ID|MOBILE NO.|STATUS']
 ];
 const keyFor = value => value.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '');
 const isSensitive = column => /USER ID|PASSWORD/i.test(column);
@@ -126,8 +125,9 @@ const fieldOverrides = {
   psi_2019_final: { TYPE: { type: 'dropdown', options: ['New', 'Expansion'] } },
   gst_it_pt: { 'CLAIM TYPE': { type: 'dropdown', options: ['GST', 'IT', 'PT'] } }
 };
+const moduleKeyAliases = { factory_license_list: 'factory_list', gst_list: 'gst', gst_it_pt_claim: 'gst_it_pt', midc_list: 'midc', annsaheb_patil_mahamandal: 'annasaheb_patil', obc_mahamandal: 'obc', vjnt_mahamandal: 'vjnt' };
 async function queueExpiryNotifications(record, values) { const date = Object.entries(values).find(([key]) => /VALID DATE|VALIDITY/i.test(key))?.[1]; if (!date) return; const days = Math.ceil((new Date(date).setHours(0,0,0,0) - new Date().setHours(0,0,0,0)) / 86400000); const threshold = days < 0 ? 'expired' : String(days); if (!['30', '15', '7', '1', 'expired'].includes(threshold)) return; for (const channel of ['email', 'whatsapp']) await Notification.updateOne({ recordId: record.recordId, threshold, channel }, { $setOnInsert: { recordId: record.recordId, threshold, channel, status: 'pending', message: `${record.computedStatus} licence alert` } }, { upsert: true }); }
-async function seedModules() { for (const [group, name, source] of MODULE_SEED) { const key = keyFor(name); const module = await LicenceModule.findOneAndUpdate({ key }, { $setOnInsert: { key, name, group, description: `${name} register`, icon: 'FileSpreadsheet', isSystemProtected: true } }, { upsert: true, returnDocument: 'after' }); const columns = source.split('|'); for (const [order, excelColumnName] of columns.entries()) { const override = fieldOverrides[key]?.[excelColumnName] || {}; await CustomFieldDefinition.findOneAndUpdate({ moduleId: module._id, excelColumnName }, { $set: { moduleId: module._id, fieldKey: keyFor(excelColumnName), excelColumnName, label: excelColumnName, type: override.type || fieldType(excelColumnName), required: false, options: override.options || [], order, enabled: true, isSensitive: isSensitive(excelColumnName) } }, { upsert: true }); } await CustomFieldDefinition.updateMany({ moduleId: module._id, excelColumnName: { $nin: columns } }, { $set: { enabled: false } }); } }
+async function seedModules() { await LicenceModule.updateOne({ key: 'fssai' }, { $set: { isArchived: true } }); for (const [group, name, source] of MODULE_SEED) { const key = moduleKeyAliases[keyFor(name)] || keyFor(name); const module = await LicenceModule.findOneAndUpdate({ key }, { $set: { name, group, description: `${name} register`, isArchived: false }, $setOnInsert: { key, icon: 'FileSpreadsheet', isSystemProtected: true } }, { upsert: true, returnDocument: 'after' }); const columns = source.split('|'); for (const [order, excelColumnName] of columns.entries()) { const override = fieldOverrides[key]?.[excelColumnName] || {}; await CustomFieldDefinition.findOneAndUpdate({ moduleId: module._id, excelColumnName }, { $set: { moduleId: module._id, fieldKey: keyFor(excelColumnName), excelColumnName, label: excelColumnName, type: override.type || fieldType(excelColumnName), required: false, options: override.options || [], order, enabled: true, isSensitive: isSensitive(excelColumnName) } }, { upsert: true }); } await CustomFieldDefinition.updateMany({ moduleId: module._id, excelColumnName: { $nin: columns } }, { $set: { enabled: false } }); } }
 
 function getWhatsAppRecipient(phone) {
   const digits = String(phone || '').replace(/\D/g, '');

@@ -553,9 +553,9 @@ export default function App() {
             </span>
           </button>
 
-          {['A', 'B', 'Custom'].map(group => (
+          {['A', 'B', 'C', 'Custom'].map(group => (
             <div key={group} className="pt-2">
-              <p className={`mx-3 mb-1 rounded-lg px-3 py-2 text-[9px] font-bold uppercase tracking-[.16em] ${group === 'A' ? 'bg-indigo-100 text-indigo-800' : group === 'B' ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'}`}>{group === 'A' ? 'Group A • Licences & Claims' : group === 'B' ? 'Group B • Subsidies & Work' : 'Custom forms'}</p>
+              <p className={`mx-3 mb-1 rounded-lg px-3 py-2 text-[9px] font-bold uppercase tracking-[.16em] ${group === 'A' ? 'bg-indigo-100 text-indigo-800' : group === 'B' ? 'bg-emerald-100 text-emerald-800' : group === 'C' ? 'bg-rose-100 text-rose-800' : 'bg-amber-100 text-amber-800'}`}>{group === 'A' ? 'Group A • Licences & Claims' : group === 'B' ? 'Group B • Subsidies & Work' : group === 'C' ? 'Group C • Pending Work' : 'Custom forms'}</p>
               {licenceModules.filter(module => module.group === group).map(module => (
                 <button key={module.key} onClick={() => setActiveTab(`module:${module.key}`)} className={`w-full px-5 py-2 flex items-center justify-between text-left transition ${activeTab === `module:${module.key}` ? 'bg-slate-800 text-amber-400 border-l-4 border-amber-400 font-bold' : 'text-slate-400 hover:bg-slate-800 hover:text-white'}`}>
                   <span className="truncate">{module.name}</span><span className="ml-2 rounded-full bg-slate-800 px-1.5 py-0.5 text-[9px] font-mono">{module.recordCount}</span>
