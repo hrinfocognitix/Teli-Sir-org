@@ -141,6 +141,9 @@ export default function App() {
   const [whatsappLogs, setWhatsappLogs] = useState([]);
   const [licenceModules, setLicenceModules] = useState([]);
   const [licenceDashboard, setLicenceDashboard] = useState(null);
+  const [allLicenceRecords, setAllLicenceRecords] = useState([]);
+  const [clientListQuery, setClientListQuery] = useState('');
+  const [clientGroupFilter, setClientGroupFilter] = useState('ALL');
 
   const [showPasswordsMap, setShowPasswordsMap] = useState({});
 
@@ -187,10 +190,35 @@ export default function App() {
 
   useEffect(() => {
     if (!isAuthenticated) return;
+    let isCurrent = true;
+    const loadAllRecords = async (modules) => {
+      try {
+        return await api.getAllLicenceRecords();
+      } catch {
+        const activeModules = modules.filter(m => m.recordCount > 0);
+        const perModule = await Promise.all(
+          activeModules.map(m =>
+            api.getFormRecords(m.key, { limit: 200 })
+              .then(res => (res.data || []).map(r => ({ ...r, moduleKey: m.key, moduleName: m.name, group: m.group })))
+              .catch(() => [])
+          )
+        );
+        return perModule.flat();
+      }
+    };
     Promise.all([api.getForms(), api.getLicenceDashboard()])
-      .then(([modules, dashboard]) => { setLicenceModules(modules); setLicenceDashboard(dashboard); })
-      .catch(error => setToast({ message: `Could not load licence register: ${error.message}`, type: 'error' }));
-  }, [isAuthenticated]);
+      .then(async ([modules, dashboard]) => {
+        if (!isCurrent) return;
+        setLicenceModules(modules);
+        setLicenceDashboard(dashboard);
+        const allRecords = await loadAllRecords(modules);
+        if (isCurrent) setAllLicenceRecords(allRecords);
+      })
+      .catch(error => {
+        if (isCurrent) setToast({ message: `Could not load licence register: ${error.message}`, type: 'error' });
+      });
+    return () => { isCurrent = false; };
+  }, [isAuthenticated, activeTab === 'clients']);
 
   useEffect(() => {
     const query = searchQuery.trim();
@@ -815,136 +843,267 @@ export default function App() {
                   </div>
                 </div>
 
-                {searchQuery.trim() && <div className="border-b border-indigo-100 bg-indigo-50/60 px-4 py-3"><p className="mb-2 text-[10px] font-bold uppercase tracking-wider text-indigo-800">Group A, B & C register matches ({globalRegisterResults.length})</p>{globalRegisterResults.length ? <div className="flex flex-wrap gap-2">{globalRegisterResults.map(result => <button key={result.recordId} onClick={() => setActiveTab(result.moduleKey === 'fssai' ? 'fssai' : `module:${result.moduleKey}`)} className="max-w-full rounded-lg border border-indigo-200 bg-white px-3 py-2 text-left text-xs text-slate-700 shadow-sm hover:border-indigo-400"><span className="font-bold text-indigo-700">Group {result.group} · {result.moduleName}</span><span className="ml-2 text-slate-600">{result.values?.['FIRM NAME'] || result.values?.['APPLICANT NAME'] || Object.values(result.values || {}).find(Boolean) || 'Matching record'}</span></button>)}</div> : <p className="text-xs text-slate-500">No matching records in Group A, B, or C.</p>}</div>}
-                <div className="flex items-center justify-between border-b border-slate-100 bg-slate-50 px-4 py-2 text-[11px] text-slate-600">
-                  <span><strong className="text-slate-900">{filteredClients.length}</strong> of {clients.length} client records shown</span>
-                  {searchQuery && <button onClick={() => setSearchQuery('')} className="font-bold text-indigo-700 hover:text-indigo-900">Clear global search</button>}
+                {searchQuery.trim() ? (
+                  <div className="border-t border-indigo-100 bg-indigo-50/60 px-4 py-3">
+                    <div className="mb-2 flex items-center justify-between gap-2">
+                      <p className="text-[10px] font-bold uppercase tracking-wider text-indigo-800">Group A, B &amp; C register matches ({globalRegisterResults.length})</p>
+                      <button onClick={() => setSearchQuery('')} className="text-[11px] font-bold text-indigo-700 hover:text-indigo-900">Clear global search</button>
+                    </div>
+                    {globalRegisterResults.length ? (
+                      <div className="flex flex-wrap gap-2">
+                        {globalRegisterResults.map(result => (
+                          <button key={result.recordId} onClick={() => setActiveTab(result.moduleKey === 'fssai' ? 'fssai' : `module:${result.moduleKey}`)} className="max-w-full rounded-lg border border-indigo-200 bg-white px-3 py-2 text-left text-xs text-slate-700 shadow-sm hover:border-indigo-400">
+                            <span className="font-bold text-indigo-700">Group {result.group} · {result.moduleName}</span>
+                            <span className="ml-2 text-slate-600">{result.values?.['FIRM NAME'] || result.values?.['APPLICANT NAME'] || Object.values(result.values || {}).find(Boolean) || 'Matching record'}</span>
+                          </button>
+                        ))}
+                      </div>
+                    ) : (
+                      <p className="text-xs text-slate-500">No matching records in Group A, B, or C.</p>
+                    )}
+                  </div>
+                ) : (
+                  <>
+                    <div className="flex items-center justify-between border-b border-slate-100 bg-slate-50 px-4 py-2 text-[11px] text-slate-600">
+                      <span><strong className="text-slate-900">{filteredClients.length}</strong> of {clients.length} client records shown</span>
+                    </div>
+                    <div className="overflow-x-auto">
+                      <table className="w-full text-left border-collapse">
+                        <thead>
+                          <tr className="bg-slate-50 border-b border-slate-200 text-slate-500 text-[11px] font-bold uppercase tracking-wider">
+                            <th className="py-3 px-4">Client Name &amp; Registration</th>
+                            <th className="py-3 px-4">Service Category</th>
+                            <th className="py-3 px-4">Due Date &amp; Urgency</th>
+                            <th className="py-3 px-4">Fee Amount</th>
+                            <th className="py-3 px-4 text-center">WhatsApp Alert</th>
+                            <th className="py-3 px-4 text-right">Actions</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-100 text-xs">
+                          {filteredClients.map(c => {
+                            const status = calculateDueStatus(c.dueDate, c.paymentStatus);
+                            return (
+                              <tr key={c.id} className={`hover:bg-slate-50 transition ${status.rowClass}`}>
+                                <td className="py-3 px-4">
+                                  <div className="font-bold text-slate-900">{c.name}</div>
+                                  <div className="text-[10px] text-slate-500 flex items-center gap-2 mt-0.5">
+                                    <span>PAN/GST: {c.pangst || 'N/A'}</span>
+                                    <span>•</span>
+                                    <span>{c.phone}</span>
+                                  </div>
+                                </td>
+                                <td className="py-3 px-4">
+                                  <span className="px-2.5 py-1 bg-slate-100 text-slate-700 font-semibold rounded-lg text-[11px] border border-slate-200">
+                                    {c.service}
+                                  </span>
+                                </td>
+                                <td className="py-3 px-4">
+                                  <div className="font-semibold text-slate-800">{c.dueDate}</div>
+                                  <span className={`inline-block mt-0.5 px-2 py-0.5 text-[10px] rounded-full border ${status.bgBadge}`}>
+                                    {status.label}
+                                  </span>
+                                </td>
+                                <td className="py-3 px-4">
+                                  <div className="font-bold text-slate-900">₹{(c.amount || 0).toLocaleString('en-IN')}</div>
+                                  <span className={`text-[10px] font-bold ${c.paymentStatus === 'Paid' ? 'text-emerald-600' : c.paymentStatus === 'Partial' ? 'text-amber-600' : 'text-red-600'}`}>
+                                    {c.paymentStatus}
+                                  </span>
+                                </td>
+                                <td className="py-3 px-4 text-center">
+                                  <button
+                                    onClick={() => sendWhatsAppReminder(c)}
+                                    className="bg-emerald-600 hover:bg-emerald-500 text-white px-2.5 py-1.5 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 shadow-sm transition"
+                                  >
+                                    <MessageSquare className="w-3.5 h-3.5" />
+                                    <span>Send Alert</span>
+                                  </button>
+                                </td>
+                                <td className="py-3 px-4 text-right space-x-1">
+                                  <button onClick={() => { setEditingClient(c); setIsModalOpen(true); }} className="p-1.5 text-slate-500 hover:text-slate-900 hover:bg-slate-200 rounded-lg">
+                                    <Edit className="w-3.5 h-3.5" />
+                                  </button>
+                                  <button onClick={() => handleDeleteClient(c.id)} className="p-1.5 text-slate-500 hover:text-red-600 hover:bg-slate-200 rounded-lg">
+                                    <Trash2 className="w-3.5 h-3.5" />
+                                  </button>
+                                </td>
+                              </tr>
+                            );
+                          })}
+                          {!filteredClients.length && <tr><td colSpan="6" className="px-4 py-10 text-center text-sm text-slate-500">No client records found.</td></tr>}
+                        </tbody>
+                      </table>
+                    </div>
+                  </>
+                )}
+              </div>
+            </div>
+          )}
+
+          {/* VIEW 2: ALL CLIENTS LIST */}
+          {activeTab === 'clients' && (() => {
+            const unifiedClients = [
+              ...clients.map(c => ({
+                id: `client-${c.id}`,
+                group: 'Other',
+                firmName: c.firmName || c.name || '—',
+                applicantName: c.applicantName || c.name || '—',
+                category: c.service || c.serviceType || 'Client Directory',
+                mobile: c.mobileNo || c.phone || '—',
+                email: c.emailId || c.email || '—',
+                status: c.paymentStatus || 'Active',
+                date: c.dueDate || '—',
+                sourceType: 'client',
+                raw: c
+              })),
+              ...fssaiRecords.map(r => ({
+                id: `fssai-${r.id}`,
+                group: 'A',
+                firmName: r.firmName || '—',
+                applicantName: r.licenseNoUserId || 'FSSAI Certificate',
+                category: 'Group A · FSSAI CERTIFICATES',
+                mobile: r.mobNo || '—',
+                email: r.emailId || '—',
+                status: r.validUpto ? 'Active' : 'Recorded',
+                date: r.validUpto || r.renewalDate || r.issueDate || '—',
+                sourceType: 'fssai',
+                moduleKey: 'fssai'
+              })),
+              ...allLicenceRecords.map(r => {
+                const v = r.values || {};
+                return {
+                  id: `record-${r.recordId}`,
+                  group: r.group || 'Other',
+                  firmName: v['FIRM NAME'] || v['APPLICANT NAME'] || Object.values(v).find(Boolean) || '—',
+                  applicantName: v['APPLICANT NAME'] || '—',
+                  category: `Group ${r.group} · ${r.moduleName}`,
+                  mobile: v['MOBILE NO.'] || '—',
+                  email: v['EMAIL ID'] || '—',
+                  status: r.computedStatus || 'ACTIVE',
+                  date: v['VALID DATE'] || v['VALIDITY'] || v['ISSUE DATE'] || v['DATE'] || '—',
+                  sourceType: 'module',
+                  moduleKey: r.moduleKey
+                };
+              })
+            ].sort((a, b) => {
+              const order = { A: 1, B: 2, C: 3 };
+              return (order[a.group] || 9) - (order[b.group] || 9);
+            });
+            const q = clientListQuery.trim().toLowerCase();
+            const visibleClients = unifiedClients.filter(item => {
+              if (clientGroupFilter !== 'ALL' && item.group !== clientGroupFilter) return false;
+              if (!q) return true;
+              return [item.firmName, item.applicantName, item.category, item.mobile, item.email, item.status]
+                .some(val => String(val).toLowerCase().includes(q));
+            });
+
+            return (
+              <div className="space-y-4">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div>
+                    <h2 className="text-base font-bold text-slate-800">All Client Records (Group A, B &amp; C)</h2>
+                    <p className="text-xs text-slate-500">{visibleClients.length} record{visibleClients.length === 1 ? '' : 's'} displayed</p>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <div className="flex items-center gap-1 rounded-xl border border-slate-200 bg-white p-1 text-[11px] font-semibold">
+                      {[
+                        { key: 'ALL', label: 'All' },
+                        { key: 'A', label: 'Group A' },
+                        { key: 'B', label: 'Group B' },
+                        { key: 'C', label: 'Group C' }
+                      ].map(tab => (
+                        <button
+                          key={tab.key}
+                          onClick={() => setClientGroupFilter(tab.key)}
+                          className={`rounded-lg px-2.5 py-1 transition ${clientGroupFilter === tab.key ? 'bg-slate-900 text-white' : 'text-slate-600 hover:bg-slate-100'}`}
+                        >
+                          {tab.label}
+                        </button>
+                      ))}
+                    </div>
+                    <div className="relative w-full sm:w-64">
+                      <Search className="absolute left-3 top-2.5 text-slate-400 w-4 h-4" />
+                      <input
+                        type="text"
+                        placeholder="Filter client list..."
+                        value={clientListQuery}
+                        onChange={(e) => setClientListQuery(e.target.value)}
+                        className="w-full pl-9 pr-3 py-2 bg-white border border-slate-300 rounded-xl text-xs focus:ring-2 focus:ring-amber-500 focus:outline-none"
+                      />
+                    </div>
+                  </div>
                 </div>
-                <div className="overflow-x-auto">
-                  <table className="w-full text-left border-collapse">
-                    <thead>
-                      <tr className="bg-slate-50 border-b border-slate-200 text-slate-500 text-[11px] font-bold uppercase tracking-wider">
-                        <th className="py-3 px-4">Client Name & Registration</th>
-                        <th className="py-3 px-4">Service Category</th>
-                        <th className="py-3 px-4">Due Date & Urgency</th>
-                        <th className="py-3 px-4">Fee Amount</th>
-                        <th className="py-3 px-4 text-center">WhatsApp Alert</th>
-                        <th className="py-3 px-4 text-right">Actions</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-100 text-xs">
-                      {filteredClients.map(c => {
-                        const status = calculateDueStatus(c.dueDate, c.paymentStatus);
-                        return (
-                          <tr key={c.id} className={`hover:bg-slate-50 transition ${status.rowClass}`}>
-                            <td className="py-3 px-4">
-                              <div className="font-bold text-slate-900">{c.name}</div>
-                              <div className="text-[10px] text-slate-500 flex items-center gap-2 mt-0.5">
-                                <span>PAN/GST: {c.pangst || 'N/A'}</span>
-                                <span>•</span>
-                                <span>{c.phone}</span>
-                              </div>
-                            </td>
+
+                <div className="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden">
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left border-collapse">
+                      <thead>
+                        <tr className="bg-slate-50 border-b border-slate-200 text-slate-500 text-[11px] font-bold uppercase tracking-wider">
+                          <th className="py-3 px-4">Firm / Client Name</th>
+                          <th className="py-3 px-4">Applicant</th>
+                          <th className="py-3 px-4">Register / Service</th>
+                          <th className="py-3 px-4">Contact</th>
+                          <th className="py-3 px-4">Status / Date</th>
+                          <th className="py-3 px-4 text-right">Actions</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100 text-xs">
+                        {visibleClients.map(item => (
+                          <tr key={item.id} className="hover:bg-slate-50 transition">
+                            <td className="py-3 px-4 font-bold text-slate-900">{item.firmName}</td>
+                            <td className="py-3 px-4 text-slate-700">{item.applicantName}</td>
                             <td className="py-3 px-4">
                               <span className="px-2.5 py-1 bg-slate-100 text-slate-700 font-semibold rounded-lg text-[11px] border border-slate-200">
-                                {c.service}
+                                {item.category}
                               </span>
+                            </td>
+                            <td className="py-3 px-4 text-slate-600">
+                              <div>{item.mobile}</div>
+                              {item.email !== '—' && <div className="text-[11px] text-slate-400">{item.email}</div>}
                             </td>
                             <td className="py-3 px-4">
-                              <div className="font-semibold text-slate-800">{c.dueDate}</div>
-                              <span className={`inline-block mt-0.5 px-2 py-0.5 text-[10px] rounded-full border ${status.bgBadge}`}>
-                                {status.label}
+                              <span className="inline-block px-2 py-0.5 text-[10px] font-bold rounded-full border bg-slate-50 text-slate-700 border-slate-200">
+                                {item.status}
                               </span>
-                            </td>
-                            <td className="py-3 px-4">
-                              <div className="font-bold text-slate-900">₹{(c.amount || 0).toLocaleString('en-IN')}</div>
-                              <span className={`text-[10px] font-bold ${c.paymentStatus === 'Paid' ? 'text-emerald-600' : c.paymentStatus === 'Partial' ? 'text-amber-600' : 'text-red-600'}`}>
-                                {c.paymentStatus}
-                              </span>
-                            </td>
-                            <td className="py-3 px-4 text-center">
-                              <button
-                                onClick={() => sendWhatsAppReminder(c)}
-                                className="bg-emerald-600 hover:bg-emerald-500 text-white px-2.5 py-1.5 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 shadow-sm transition"
-                              >
-                                <MessageSquare className="w-3.5 h-3.5" />
-                                <span>Send Alert</span>
-                              </button>
+                              {item.date !== '—' && <div className="text-[11px] text-slate-500 mt-0.5">{item.date}</div>}
                             </td>
                             <td className="py-3 px-4 text-right space-x-1">
-                              <button onClick={() => { setEditingClient(c); setIsModalOpen(true); }} className="p-1.5 text-slate-500 hover:text-slate-900 hover:bg-slate-200 rounded-lg">
-                                <Edit className="w-3.5 h-3.5" />
-                              </button>
-                              <button onClick={() => handleDeleteClient(c.id)} className="p-1.5 text-slate-500 hover:text-red-600 hover:bg-slate-200 rounded-lg">
-                                <Trash2 className="w-3.5 h-3.5" />
-                              </button>
+                              {item.sourceType === 'client' ? (
+                                <>
+                                  <button onClick={() => sendWhatsAppReminder(item.raw)} className="p-1.5 text-emerald-600 hover:bg-emerald-50 rounded-lg" title="Send WhatsApp Reminder">
+                                    <MessageSquare className="w-3.5 h-3.5" />
+                                  </button>
+                                  <button onClick={() => { setEditingClient(item.raw); setIsModalOpen(true); }} className="p-1.5 text-slate-500 hover:text-slate-900 hover:bg-slate-200 rounded-lg" title="Edit Client">
+                                    <Edit className="w-3.5 h-3.5" />
+                                  </button>
+                                  <button onClick={() => handleDeleteClient(item.raw.id)} className="p-1.5 text-slate-500 hover:text-red-600 hover:bg-slate-200 rounded-lg" title="Delete Client">
+                                    <Trash2 className="w-3.5 h-3.5" />
+                                  </button>
+                                </>
+                              ) : (
+                                <button
+                                  onClick={() => setActiveTab(item.moduleKey === 'fssai' ? 'fssai' : `module:${item.moduleKey}`)}
+                                  className="px-2.5 py-1 text-[11px] font-semibold text-indigo-700 bg-indigo-50 hover:bg-indigo-100 rounded-lg border border-indigo-200"
+                                >
+                                  Open
+                                </button>
+                              )}
                             </td>
                           </tr>
-                        );
-                      })}
-                      {!filteredClients.length && <tr><td colSpan="6" className="px-4 py-10 text-center text-sm text-slate-500">No client records match this global search.</td></tr>}
-                    </tbody>
-                  </table>
+                        ))}
+                        {!visibleClients.length && (
+                          <tr>
+                            <td colSpan="6" className="px-4 py-10 text-center text-sm text-slate-500">
+                              No client records found.
+                            </td>
+                          </tr>
+                        )}
+                      </tbody>
+                    </table>
+                  </div>
                 </div>
               </div>
-            </div>
-          )}
-
-          {/* VIEW 2: ALL CLIENTS GRID */}
-          {activeTab === 'clients' && (
-            <div className="space-y-4">
-              <div className="flex items-center justify-between">
-                <h2 className="text-base font-bold text-slate-800">Master Client Directory</h2>
-                <button onClick={() => { setEditingClient(null); setIsModalOpen(true); }} className="bg-slate-900 text-white text-xs px-3.5 py-2 rounded-xl font-semibold">
-                  + Add New Client
-                </button>
-              </div>
-
-              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-                {clients.map(c => {
-                  const status = calculateDueStatus(c.dueDate, c.paymentStatus);
-                  return (
-                    <div key={c.id} className="bg-white border border-slate-200 rounded-2xl p-4 flex flex-col justify-between shadow-sm hover:shadow-md transition">
-                      <div>
-                        <div className="flex items-start justify-between gap-2">
-                          <h4 className="font-bold text-slate-900 text-sm">{c.name}</h4>
-                          <span className={`px-2 py-0.5 rounded-full text-[10px] border ${status.bgBadge}`}>
-                            {c.paymentStatus}
-                          </span>
-                        </div>
-                        <p className="text-[11px] text-slate-500 mt-1">PAN/GST: {c.pangst || 'N/A'}</p>
-                        <div className="mt-3 space-y-1 text-xs text-slate-600">
-                          <p><span className="font-semibold text-slate-800">Service:</span> {c.service}</p>
-                          <p><span className="font-semibold text-slate-800">Due Date:</span> {c.dueDate}</p>
-                          <p><span className="font-semibold text-slate-800">Contact:</span> {c.phone}</p>
-                        </div>
-                        {c.notes && (
-                          <p className="mt-2 text-[11px] bg-slate-50 p-2 rounded-lg text-slate-600 italic border border-slate-200">
-                            "{c.notes}"
-                          </p>
-                        )}
-                      </div>
-
-                      <div className="mt-4 pt-3 border-t border-slate-100 flex items-center justify-between">
-                        <span className="font-extrabold text-slate-900">₹{(c.amount || 0).toLocaleString('en-IN')}</span>
-                        <div className="flex items-center gap-1">
-                          <button onClick={() => sendWhatsAppReminder(c)} className="p-1.5 text-emerald-600 hover:bg-emerald-50 rounded-lg">
-                            <MessageSquare className="w-4 h-4" />
-                          </button>
-                          <button onClick={() => { setEditingClient(c); setIsModalOpen(true); }} className="p-1.5 text-slate-600 hover:bg-slate-100 rounded-lg">
-                            <Edit className="w-4 h-4" />
-                          </button>
-                          <button onClick={() => handleDeleteClient(c.id)} className="p-1.5 text-red-600 hover:bg-red-50 rounded-lg">
-                            <Trash2 className="w-4 h-4" />
-                          </button>
-                        </div>
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
-          )}
+            );
+          })()}
 
           {/* VIEW 3: FSSAI LICENSE CERTIFICATES */}
           {activeTab === 'fssai' && (
@@ -1209,14 +1368,209 @@ export default function App() {
 function AddNewLicenceModal({ modules, onClose, onOpenModule, onCreate, notify }) {
   const [mode, setMode] = useState('licence');
   const [selectedKey, setSelectedKey] = useState(modules[0]?.key || '');
+  const [otherLicenceName, setOtherLicenceName] = useState('');
   const [name, setName] = useState('');
   const [group, setGroup] = useState('Custom');
   const [fieldName, setFieldName] = useState('');
+  const [fieldType, setFieldType] = useState('text');
+  const [fieldPlaceholder, setFieldPlaceholder] = useState('');
+  const [fieldOptions, setFieldOptions] = useState('');
+  const [fieldRequired, setFieldRequired] = useState(false);
   const [fields, setFields] = useState([]);
   const [saving, setSaving] = useState(false);
-  const addField = () => { const label = fieldName.trim(); if (!label) return; if (fields.some(field => field.label.toLowerCase() === label.toLowerCase())) return notify('Each field name must be unique', 'error'); setFields(current => [...current, { label, excelColumnName: label, type: /DATE|VALIDITY/i.test(label) ? 'date' : /EMAIL/i.test(label) ? 'email' : /MOBILE|PHONE/i.test(label) ? 'phone' : /PASSWORD/i.test(label) ? 'password' : 'text', isSensitive: /USER ID|PASSWORD/i.test(label) }]); setFieldName(''); };
-  const create = async event => { event.preventDefault(); if (!name.trim() || !fields.length) return notify('Enter a form name and at least one field', 'error'); setSaving(true); try { await onCreate({ name: name.trim(), group, fields }); } catch (error) { notify(error.message || 'Could not create the form', 'error'); setSaving(false); } };
-  return <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-4 backdrop-blur-sm"><div className="w-full max-w-2xl overflow-hidden rounded-3xl bg-white shadow-2xl"><div className="flex items-center justify-between bg-slate-950 px-6 py-4 text-white"><div><h3 className="font-bold">Add new</h3><p className="mt-0.5 text-xs text-slate-400">Add a licence record or create a reusable register.</p></div><button onClick={onClose} className="rounded-lg p-1 text-slate-300 hover:bg-white/10"><X className="h-5 w-5"/></button></div><div className="border-b px-6 pt-4"><button onClick={() => setMode('licence')} className={`mr-5 border-b-2 pb-3 text-xs font-bold ${mode === 'licence' ? 'border-indigo-600 text-indigo-700' : 'border-transparent text-slate-500'}`}>Add licence</button><button onClick={() => setMode('form')} className={`border-b-2 pb-3 text-xs font-bold ${mode === 'form' ? 'border-indigo-600 text-indigo-700' : 'border-transparent text-slate-500'}`}>Create form</button></div>{mode === 'licence' ? <div className="p-6"><p className="text-sm text-slate-600">Choose an existing register, then add a secure licence record.</p><select value={selectedKey} onChange={event => setSelectedKey(event.target.value)} className="mt-4 w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm"><option value="">Select a licence register…</option>{modules.map(module => <option key={module.key} value={module.key}>{module.group} · {module.name}</option>)}</select><div className="mt-6 flex justify-end gap-2"><button onClick={onClose} className="rounded-xl border px-4 py-2 text-xs font-semibold">Cancel</button><button disabled={!selectedKey} onClick={() => onOpenModule(selectedKey)} className="rounded-xl bg-slate-900 px-4 py-2 text-xs font-bold text-white disabled:opacity-40">Open register</button></div></div> : <form onSubmit={create} className="max-h-[65vh] overflow-y-auto p-6"><div className="grid grid-cols-1 gap-3 sm:grid-cols-3"><label className="sm:col-span-2 text-xs font-bold text-slate-700">Form name<input value={name} onChange={event => setName(event.target.value)} placeholder="e.g. Professional Tax" className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm font-normal"/></label><label className="text-xs font-bold text-slate-700">Group<select value={group} onChange={event => setGroup(event.target.value)} className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm font-normal"><option>Custom</option><option>A</option><option>B</option></select></label></div><div className="mt-5 rounded-2xl border border-slate-200 bg-slate-50 p-4"><p className="text-xs font-bold text-slate-700">Form fields</p><div className="mt-2 flex gap-2"><input value={fieldName} onChange={event => setFieldName(event.target.value)} onKeyDown={event => event.key === 'Enter' && (event.preventDefault(), addField())} placeholder="Exact Excel column name" className="min-w-0 flex-1 rounded-xl border border-slate-300 px-3 py-2 text-sm"/><button type="button" onClick={addField} className="rounded-xl bg-indigo-600 px-3 py-2 text-xs font-bold text-white">Add field</button></div><div className="mt-3 flex flex-wrap gap-2">{fields.map((field, index) => <span key={field.label} className="rounded-full border border-indigo-100 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700">{field.label}<button type="button" onClick={() => setFields(current => current.filter((_, itemIndex) => itemIndex !== index))} className="ml-2 text-red-500">×</button></span>)}{!fields.length && <p className="text-xs text-slate-400">Add fields in the exact order you want them in the form and export.</p>}</div></div><div className="mt-6 flex justify-end gap-2"><button type="button" onClick={onClose} className="rounded-xl border px-4 py-2 text-xs font-semibold">Cancel</button><button disabled={saving} className="rounded-xl bg-slate-900 px-4 py-2 text-xs font-bold text-white disabled:opacity-50">{saving ? 'Creating…' : 'Create form'}</button></div></form>}</div></div>;
+
+  const isOtherSelected = selectedKey === '__OTHER__';
+
+  const handleOpenOrContinue = () => {
+    if (isOtherSelected) {
+      const manualName = otherLicenceName.trim();
+      if (!manualName) return notify('Please enter the new licence name', 'error');
+      setName(manualName);
+      setMode('form');
+      return;
+    }
+    onOpenModule(selectedKey);
+  };
+
+  const addField = () => {
+    const label = fieldName.trim();
+    if (!label) return notify('Enter a field name', 'error');
+    if (fields.some(field => field.label.toLowerCase() === label.toLowerCase())) {
+      return notify('Each field name must be unique', 'error');
+    }
+    const parsedOptions = ['radio', 'dropdown'].includes(fieldType)
+      ? fieldOptions.split(',').map(opt => opt.trim()).filter(Boolean)
+      : [];
+    if (['radio', 'dropdown'].includes(fieldType) && parsedOptions.length < 2) {
+      return notify(`Enter at least 2 comma-separated options for ${fieldType} (e.g. M, F)`, 'error');
+    }
+    setFields(current => [
+      ...current,
+      {
+        label,
+        excelColumnName: label,
+        type: fieldType,
+        placeholder: fieldPlaceholder.trim(),
+        options: parsedOptions,
+        required: fieldRequired,
+        isSensitive: fieldType === 'password' || /USER ID|PASSWORD/i.test(label)
+      }
+    ]);
+    setFieldName('');
+    setFieldPlaceholder('');
+    setFieldOptions('');
+    setFieldRequired(false);
+  };
+
+  const create = async event => {
+    event.preventDefault();
+    if (!name.trim() || !fields.length) return notify('Enter a form name and at least one field', 'error');
+    setSaving(true);
+    try {
+      await onCreate({ name: name.trim(), group, fields });
+    } catch (error) {
+      notify(error.message || 'Could not create the form', 'error');
+      setSaving(false);
+    }
+  };
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-4 backdrop-blur-sm">
+      <div className="w-full max-w-2xl overflow-hidden rounded-3xl bg-white shadow-2xl">
+        <div className="flex items-center justify-between bg-slate-950 px-6 py-4 text-white">
+          <div>
+            <h3 className="font-bold">Add new</h3>
+            <p className="mt-0.5 text-xs text-slate-400">Add a licence record or create a reusable register.</p>
+          </div>
+          <button onClick={onClose} className="rounded-lg p-1 text-slate-300 hover:bg-white/10"><X className="h-5 w-5" /></button>
+        </div>
+        <div className="border-b px-6 pt-4">
+          <button onClick={() => setMode('licence')} className={`mr-5 border-b-2 pb-3 text-xs font-bold ${mode === 'licence' ? 'border-indigo-600 text-indigo-700' : 'border-transparent text-slate-500'}`}>Add licence</button>
+          <button onClick={() => setMode('form')} className={`border-b-2 pb-3 text-xs font-bold ${mode === 'form' ? 'border-indigo-600 text-indigo-700' : 'border-transparent text-slate-500'}`}>Create form</button>
+        </div>
+        {mode === 'licence' ? (
+          <div className="p-6">
+            <p className="text-sm text-slate-600">Choose an existing register, or select OTHER to enter a new licence name and create its form.</p>
+            <select value={selectedKey} onChange={event => setSelectedKey(event.target.value)} className="mt-4 w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm">
+              <option value="">Select a licence register…</option>
+              {modules.map(module => <option key={module.key} value={module.key}>{module.group} · {module.name}</option>)}
+              <option value="__OTHER__">OTHER (Add new licence name manually)</option>
+            </select>
+            {isOtherSelected && (
+              <div className="mt-4">
+                <label className="block text-xs font-bold text-slate-700">
+                  New Licence Name
+                  <input
+                    value={otherLicenceName}
+                    onChange={event => setOtherLicenceName(event.target.value)}
+                    placeholder="e.g. Trade License, Fire NOC, Weights & Measures"
+                    className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm font-normal outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-100"
+                  />
+                </label>
+              </div>
+            )}
+            <div className="mt-6 flex justify-end gap-2">
+              <button onClick={onClose} className="rounded-xl border px-4 py-2 text-xs font-semibold">Cancel</button>
+              <button
+                disabled={!selectedKey || (isOtherSelected && !otherLicenceName.trim())}
+                onClick={handleOpenOrContinue}
+                className="rounded-xl bg-slate-900 px-4 py-2 text-xs font-bold text-white disabled:opacity-40"
+              >
+                {isOtherSelected ? 'Continue to create form' : 'Open register'}
+              </button>
+            </div>
+          </div>
+        ) : (
+          <form onSubmit={create} className="max-h-[70vh] overflow-y-auto p-6">
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+              <label className="sm:col-span-2 text-xs font-bold text-slate-700">
+                Form / Licence name
+                <input value={name} onChange={event => setName(event.target.value)} placeholder="e.g. Professional Tax" className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm font-normal" />
+              </label>
+              <label className="text-xs font-bold text-slate-700">
+                Group
+                <select value={group} onChange={event => setGroup(event.target.value)} className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm font-normal">
+                  <option>Custom</option>
+                  <option>A</option>
+                  <option>B</option>
+                  <option>C</option>
+                </select>
+              </label>
+            </div>
+            <div className="mt-5 rounded-2xl border border-slate-200 bg-slate-50 p-4">
+              <p className="text-xs font-bold text-slate-700">Add form fields</p>
+              <div className="mt-3 grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                <input
+                  value={fieldName}
+                  onChange={event => setFieldName(event.target.value)}
+                  onKeyDown={event => event.key === 'Enter' && (event.preventDefault(), addField())}
+                  placeholder="Field label (e.g. APPLICANT NAME, GENDER)"
+                  className="rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs"
+                />
+                <select
+                  value={fieldType}
+                  onChange={event => setFieldType(event.target.value)}
+                  className="rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs"
+                >
+                  <option value="text">Text Input</option>
+                  <option value="number">Number Input</option>
+                  <option value="phone">Mobile No. (10 digits)</option>
+                  <option value="date">Date</option>
+                  <option value="email">Email</option>
+                  <option value="password">Password / Secret ID</option>
+                  <option value="textarea">Long Text / Address</option>
+                  <option value="radio">Radio Button (e.g. M / F)</option>
+                  <option value="dropdown">Dropdown Select</option>
+                  <option value="checkbox">Checkbox</option>
+                </select>
+                {['radio', 'dropdown'].includes(fieldType) ? (
+                  <input
+                    value={fieldOptions}
+                    onChange={event => setFieldOptions(event.target.value)}
+                    placeholder="Options separated by comma (e.g. M, F)"
+                    className="sm:col-span-2 rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs"
+                  />
+                ) : fieldType !== 'checkbox' && fieldType !== 'date' ? (
+                  <input
+                    value={fieldPlaceholder}
+                    onChange={event => setFieldPlaceholder(event.target.value)}
+                    placeholder="Placeholder text (optional)"
+                    className="sm:col-span-2 rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs"
+                  />
+                ) : null}
+              </div>
+              <div className="mt-3 flex items-center justify-between gap-2">
+                <label className="inline-flex items-center gap-2 text-xs font-medium text-slate-600">
+                  <input type="checkbox" checked={fieldRequired} onChange={event => setFieldRequired(event.target.checked)} className="h-4 w-4 rounded border-slate-300 text-indigo-600" />
+                  Required field
+                </label>
+                <button type="button" onClick={addField} className="rounded-xl bg-indigo-600 px-3.5 py-2 text-xs font-bold text-white hover:bg-indigo-500">
+                  + Add field
+                </button>
+              </div>
+              <div className="mt-4 flex flex-wrap gap-2">
+                {fields.map((field, index) => (
+                  <span key={field.label} className="inline-flex items-center gap-1.5 rounded-full border border-indigo-200 bg-white px-3 py-1 text-[11px] font-semibold text-slate-700">
+                    <span>{field.label}</span>
+                    <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-normal text-slate-500">{field.type}</span>
+                    {field.options?.length > 0 && <span className="text-[10px] font-normal text-indigo-600">({field.options.join('/')})</span>}
+                    {field.placeholder && <span className="text-[10px] font-normal text-slate-400">“{field.placeholder}”</span>}
+                    {field.required && <span className="text-red-500">*</span>}
+                    <button type="button" onClick={() => setFields(current => current.filter((_, itemIndex) => itemIndex !== index))} className="ml-1 text-red-500 hover:text-red-700">×</button>
+                  </span>
+                ))}
+                {!fields.length && <p className="text-xs text-slate-400">Add fields with their input types, placeholders, and options in the order you want them.</p>}
+              </div>
+            </div>
+            <div className="mt-6 flex justify-end gap-2">
+              <button type="button" onClick={onClose} className="rounded-xl border px-4 py-2 text-xs font-semibold">Cancel</button>
+              <button disabled={saving} className="rounded-xl bg-slate-900 px-4 py-2 text-xs font-bold text-white disabled:opacity-50">{saving ? 'Creating…' : 'Create form'}</button>
+            </div>
+          </form>
+        )}
+      </div>
+    </div>
+  );
 }
 
 function DynamicModuleView({ moduleKey, onRefreshModules, onNavigate, notify }) {
@@ -1248,12 +1602,13 @@ function DynamicModuleView({ moduleKey, onRefreshModules, onNavigate, notify }) 
   const exportWorkbook = () => { const headers = schema.fields.map(field => field.excelColumnName); const output = records.map(record => Object.fromEntries(schema.fields.map(field => [field.excelColumnName, record.values?.[field.excelColumnName] || '']))); const sheet = XLSX.utils.json_to_sheet(output, { header: headers }); styleExcelHeaders(sheet, headers); const workbook = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(workbook, sheet, schema.name.slice(0, 31)); XLSX.writeFile(workbook, `${schema.name} register.xlsx`); };
   const controlFor = field => {
     const common = { name: field.excelColumnName, required: field.required, defaultValue: field.isSensitive && editing.recordId ? '' : editing.values?.[field.excelColumnName] || '', autoComplete: field.isSensitive ? 'new-password' : undefined, className: 'mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-sm font-normal outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-100' };
-    if (field.type === 'textarea') return <textarea {...common} rows="3" />;
+    if (field.type === 'textarea') return <textarea {...common} placeholder={field.placeholder || ''} rows="3" />;
     if (field.type === 'dropdown') return <select {...common}><option value="">Select…</option>{field.options.map(option => <option key={option}>{option}</option>)}</select>;
+    if (field.type === 'radio') return <div className="mt-2 flex flex-wrap gap-4">{(field.options || []).map((option, idx) => <label key={option} className="inline-flex items-center gap-2 text-sm font-normal text-slate-700"><input type="radio" name={field.excelColumnName} value={option} required={field.required && idx === 0} defaultChecked={editing.values?.[field.excelColumnName] === option} className="h-4 w-4 border-slate-300 text-indigo-600" /><span>{option}</span></label>)}</div>;
     if (field.type === 'checkbox') return <input name={field.excelColumnName} type="checkbox" defaultChecked={Boolean(editing.values?.[field.excelColumnName])} className="mt-2 h-4 w-4 rounded border-slate-300 text-indigo-600" />;
     if (field.type === 'date') { const savedDate = editing.values?.[field.excelColumnName] || ''; const matchedDate = String(savedDate).match(/^(\d{2})\/(\d{2})\/(\d{4})$/); return <input {...common} type="date" defaultValue={matchedDate ? `${matchedDate[3]}-${matchedDate[2]}-${matchedDate[1]}` : savedDate} title="Select a date; it will be saved as DD/MM/YYYY" />; }
-    if (field.isSensitive) return <div className="relative"><input {...common} type={formCredentialVisibility[field.fieldKey] ? 'text' : 'password'} className={`${common.className} pr-10`} placeholder={editing.recordId ? 'Leave blank to retain encrypted value' : ''} /><button type="button" onClick={() => setFormCredentialVisibility(current => ({ ...current, [field.fieldKey]: !current[field.fieldKey] }))} title={formCredentialVisibility[field.fieldKey] ? 'Hide value' : 'Show value'} className="absolute bottom-2 right-2 rounded-lg p-1.5 text-indigo-700 hover:bg-indigo-100">{formCredentialVisibility[field.fieldKey] ? <EyeOff className="h-4 w-4"/> : <Eye className="h-4 w-4"/>}</button></div>;
-    return <input {...common} type={field.type === 'phone' ? 'tel' : field.type} inputMode={field.type === 'phone' ? 'numeric' : undefined} maxLength={field.type === 'phone' ? 10 : undefined} pattern={field.type === 'phone' ? '\\d{10}' : undefined} placeholder={field.type === 'phone' ? '10 digit mobile number' : ''} />;
+    if (field.isSensitive) return <div className="relative"><input {...common} type={formCredentialVisibility[field.fieldKey] ? 'text' : 'password'} className={`${common.className} pr-10`} placeholder={editing.recordId ? 'Leave blank to retain encrypted value' : (field.placeholder || '')} /><button type="button" onClick={() => setFormCredentialVisibility(current => ({ ...current, [field.fieldKey]: !current[field.fieldKey] }))} title={formCredentialVisibility[field.fieldKey] ? 'Hide value' : 'Show value'} className="absolute bottom-2 right-2 rounded-lg p-1.5 text-indigo-700 hover:bg-indigo-100">{formCredentialVisibility[field.fieldKey] ? <EyeOff className="h-4 w-4"/> : <Eye className="h-4 w-4"/>}</button></div>;
+    return <input {...common} type={field.type === 'phone' ? 'tel' : field.type} inputMode={field.type === 'phone' ? 'numeric' : undefined} maxLength={field.type === 'phone' ? 10 : undefined} pattern={field.type === 'phone' ? '\\d{10}' : undefined} placeholder={field.placeholder || (field.type === 'phone' ? '10 digit mobile number' : '')} />;
   };
   if (isLoading && !schema) return <div className="rounded-2xl border border-slate-200 bg-white p-6 text-sm text-slate-500">Loading register…</div>;
   if (!schema) return <div className="rounded-2xl border border-slate-200 bg-white p-8 text-center"><ShieldAlert className="mx-auto h-7 w-7 text-amber-500"/><h3 className="mt-3 font-bold text-slate-800">Register not available</h3><p className="mt-1 text-sm text-slate-500">{loadError || 'No matching register was found.'}</p><button onClick={() => load().catch(() => {})} className="mt-4 rounded-xl bg-slate-900 px-4 py-2 text-xs font-semibold text-white">Try again</button></div>;
@@ -1262,7 +1617,7 @@ function DynamicModuleView({ moduleKey, onRefreshModules, onNavigate, notify }) 
   return <div className="space-y-4">
     <section className="overflow-hidden rounded-3xl bg-gradient-to-br from-slate-950 via-slate-900 to-indigo-950 p-6 text-white shadow-xl"><div className="flex flex-wrap items-start justify-between gap-5"><div><span className="rounded-full bg-indigo-400/15 px-2.5 py-1 text-[10px] font-bold uppercase tracking-widest text-indigo-200">Group {schema.group} · licence register</span><h2 className="mt-3 text-2xl font-black tracking-tight">{schema.name}</h2><p className="mt-1 text-sm text-slate-300">{schema.description || 'Manage client registrations in a secure, Excel-compatible workspace.'}</p></div><div className="flex flex-wrap gap-2"><input ref={inputRef} type="file" accept=".xlsx,.xls" onChange={importWorkbook} className="hidden"/><button onClick={() => inputRef.current?.click()} className="rounded-xl border border-white/20 bg-white/10 px-3 py-2 text-xs font-bold hover:bg-white/20">Import Excel</button><button onClick={exportWorkbook} className="rounded-xl border border-white/20 bg-white/10 px-3 py-2 text-xs font-bold hover:bg-white/20">Export Excel</button>{!schema.isSystemProtected && <button onClick={async () => { if (!window.confirm(`Delete ${schema.name}? Its records will be retained as archived data.`)) return; await api.archiveForm(schema.key); await onRefreshModules(); onNavigate('dashboard'); notify('Custom form removed from the menu', 'success'); }} className="rounded-xl border border-red-300/40 bg-red-500/10 px-3 py-2 text-xs font-bold text-red-200 hover:bg-red-500/20">Delete form</button>}<button onClick={() => setEditing({ values: {} })} className="rounded-xl bg-amber-400 px-3 py-2 text-xs font-bold text-slate-950 hover:bg-amber-300"><Plus className="mr-1 inline h-3.5 w-3.5"/>Add record</button></div></div><div className="mt-6 grid grid-cols-3 gap-3"><Metric label="Records" value={records.length}/><Metric label="Expiring" value={expiring} tone="amber"/><Metric label="Expired" value={expired} tone="red"/></div></section>
     <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm"><div className="flex flex-col gap-3 border-b p-4 sm:flex-row"><div className="relative flex-1"><Search className="absolute left-3 top-2.5 h-4 w-4 text-slate-400"/><input value={query} onChange={event => setQuery(event.target.value)} onKeyDown={event => event.key === 'Enter' && load()} placeholder="Search firm or applicant, then press Enter" className="w-full rounded-xl border border-slate-300 py-2 pl-9 pr-3 text-xs outline-none focus:border-indigo-500"/></div><select value={status} onChange={event => setStatus(event.target.value)} className="rounded-xl border border-slate-300 px-3 py-2 text-xs"><option value="">All statuses</option><option value="ACTIVE">Active</option><option value="EXPIRING">Expiring</option><option value="EXPIRED">Expired</option></select></div><div className="overflow-x-auto"><table className="w-full text-left text-xs"><thead className="bg-slate-900 text-[10px] font-bold uppercase tracking-wide text-white"><tr>{schema.fields.map(field => <th key={field.fieldKey} className="whitespace-nowrap p-3">{field.label}</th>)}<th className="p-3">Status</th><th className="sticky right-0 bg-slate-900 p-3">Actions</th></tr></thead><tbody className="divide-y divide-slate-100">{records.map(record => <tr key={record.recordId} className="hover:bg-indigo-50/30">{schema.fields.map(field => { const credentialKey = `${record.recordId}:${field.fieldKey}`; const visibleValue = revealedCredentials[credentialKey]; return <td key={field.fieldKey} className="max-w-48 p-3 text-slate-700">{field.isSensitive ? <span className="flex items-center gap-1"><span className="max-w-28 truncate">{visibleValue ?? (record.values?.[field.excelColumnName] || '—')}</span>{record.values?.[field.excelColumnName] && <button type="button" title={visibleValue !== undefined ? 'Hide credential' : 'Show credential'} onClick={() => toggleCredential(record, field)} className="rounded p-1 text-indigo-700 hover:bg-indigo-100">{visibleValue !== undefined ? <EyeOff className="h-3.5 w-3.5"/> : <Eye className="h-3.5 w-3.5"/>}</button>}</span> : <span className="block truncate">{record.values?.[field.excelColumnName] || '—'}</span>}</td>; })}<td className="p-3"><StatusBadge status={record.computedStatus}/></td><td className="sticky right-0 whitespace-nowrap bg-white p-3"><button onClick={() => setEditing(record)} className="mr-2 rounded-lg px-2 py-1 font-semibold text-indigo-700 hover:bg-indigo-50">Edit</button><button onClick={async () => { if (!window.confirm('Permanently delete this record? This cannot be undone.')) return; await api.deleteFormRecord(moduleKey, record.recordId); await load(); onRefreshModules(); notify('Record permanently deleted', 'success'); }} className="rounded-lg px-2 py-1 font-semibold text-red-600 hover:bg-red-50">Delete</button></td></tr>)}{!records.length && <tr><td colSpan={schema.fields.length + 2} className="p-12 text-center text-slate-400">No records match this view. Add a record or import the matching Excel sheet.</td></tr>}</tbody></table></div></div>
-    {editing && <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-4 backdrop-blur-sm"><form onSubmit={save} className="max-h-[88vh] w-full max-w-4xl overflow-y-auto rounded-3xl bg-white shadow-2xl"><div className="sticky top-0 z-10 flex items-center justify-between border-b bg-white px-6 py-4"><div><h3 className="font-bold text-slate-900">{editing.recordId ? 'Edit' : 'New'} {schema.name} record</h3><p className="mt-0.5 text-[11px] text-slate-500">Sensitive credentials are encrypted before database storage.</p></div><button type="button" onClick={() => setEditing(null)} className="rounded-lg p-1 text-slate-500 hover:bg-slate-100"><X className="h-5 w-5"/></button></div><div className="grid grid-cols-1 gap-4 p-6 sm:grid-cols-2">{schema.fields.map(field => <label key={field.fieldKey} className={`text-xs font-bold text-slate-700 ${field.type === 'textarea' ? 'sm:col-span-2' : ''}`}>{field.label}{field.required && <span className="text-red-500"> *</span>}{controlFor(field)}</label>)}</div><div className="sticky bottom-0 flex justify-end gap-2 border-t bg-white px-6 py-4"><button type="button" onClick={() => setEditing(null)} className="rounded-xl border border-slate-300 px-4 py-2 text-xs font-semibold">Cancel</button><button className="rounded-xl bg-slate-900 px-4 py-2 text-xs font-bold text-white">Save record</button></div></form></div>}
+    {editing && <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-4 backdrop-blur-sm"><form onSubmit={save} className="max-h-[88vh] w-full max-w-4xl overflow-y-auto rounded-3xl bg-white shadow-2xl"><div className="sticky top-0 z-10 flex items-center justify-between border-b bg-white px-6 py-4"><div><h3 className="font-bold text-slate-900">{editing.recordId ? 'Edit' : 'New'} {schema.name} record</h3><p className="mt-0.5 text-[11px] text-slate-500">Sensitive credentials are encrypted before database storage.</p></div><button type="button" onClick={() => setEditing(null)} className="rounded-lg p-1 text-slate-500 hover:bg-slate-100"><X className="h-5 w-5"/></button></div><div className="grid grid-cols-1 gap-4 p-6 sm:grid-cols-2">{schema.fields.map(field => <div key={field.fieldKey} className={`text-xs font-bold text-slate-700 ${field.type === 'textarea' ? 'sm:col-span-2' : ''}`}><span>{field.label}{field.required && <span className="text-red-500"> *</span>}</span>{controlFor(field)}</div>)}</div><div className="sticky bottom-0 flex justify-end gap-2 border-t bg-white px-6 py-4"><button type="button" onClick={() => setEditing(null)} className="rounded-xl border border-slate-300 px-4 py-2 text-xs font-semibold">Cancel</button><button className="rounded-xl bg-slate-900 px-4 py-2 text-xs font-bold text-white">Save record</button></div></form></div>}
   </div>;
 }
 

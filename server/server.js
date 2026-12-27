@@ -98,7 +98,7 @@ const keyFor = value => value.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(
 const isSensitive = column => /USER ID|PASSWORD/i.test(column);
 const fieldType = column => /DATE|VALIDITY/i.test(column) ? 'date' : /EMAIL/i.test(column) ? 'email' : /MOBILE|PHONE/i.test(column) ? 'phone' : /AMOUNT/i.test(column) ? 'number' : isSensitive(column) ? 'password' : 'text';
 const moduleSchema = new mongoose.Schema({ key: { type: String, unique: true }, name: String, group: String, description: String, icon: String, isSystemProtected: { type: Boolean, default: true }, isArchived: { type: Boolean, default: false } }, schemaOptions);
-const fieldSchema = new mongoose.Schema({ moduleId: mongoose.Schema.Types.ObjectId, fieldKey: String, excelColumnName: String, label: String, type: String, required: Boolean, options: [String], order: Number, enabled: { type: Boolean, default: true }, isSensitive: Boolean }, schemaOptions);
+const fieldSchema = new mongoose.Schema({ moduleId: mongoose.Schema.Types.ObjectId, fieldKey: String, excelColumnName: String, label: String, type: String, placeholder: String, required: Boolean, options: [String], order: Number, enabled: { type: Boolean, default: true }, isSensitive: Boolean }, schemaOptions);
 const recordSchema = new mongoose.Schema({ recordId: { type: String, unique: true, index: true }, clientId: Number, moduleId: mongoose.Schema.Types.ObjectId, values: mongoose.Schema.Types.Mixed, rawExcelData: mongoose.Schema.Types.Mixed, credentialsEncrypted: mongoose.Schema.Types.Mixed, computedStatus: String, archived: { type: Boolean, default: false }, auditMeta: mongoose.Schema.Types.Mixed }, { ...schemaOptions, timestamps: true });
 const renewalSchema = new mongoose.Schema({ recordId: String, previousValidDate: String, renewalDate: String, notes: String }, { ...schemaOptions, timestamps: true });
 const notificationSchema = new mongoose.Schema({ recordId: String, threshold: String, channel: String, status: String, message: String }, { ...schemaOptions, timestamps: true });
@@ -346,6 +346,19 @@ app.get('/api/global-search', async (req, res, next) => {
     res.json({ success: true, data: results });
   } catch (error) { next(error); }
 });
+app.get('/api/all-records', async (req, res, next) => {
+  try {
+    const records = await LicenceRecord.aggregate([
+      { $match: { archived: false } },
+      { $lookup: { from: 'licencemodules', localField: 'moduleId', foreignField: '_id', as: 'module' } },
+      { $unwind: '$module' },
+      { $match: { 'module.isArchived': false } },
+      { $sort: { updatedAt: -1 } },
+      { $project: { _id: 0, recordId: 1, values: 1, computedStatus: 1, updatedAt: 1, moduleKey: '$module.key', moduleName: '$module.name', group: '$module.group' } }
+    ]);
+    res.json({ success: true, data: records });
+  } catch (error) { next(error); }
+});
 app.post('/api/forms', async (req, res, next) => {
   try {
     const { name, group = 'Custom', description = '', fields = [] } = req.body;
@@ -353,7 +366,7 @@ app.post('/api/forms', async (req, res, next) => {
     const key = keyFor(name);
     if (await LicenceModule.exists({ key })) return res.status(409).json({ success: false, message: 'A form with this name already exists.' });
     const module = await LicenceModule.create({ key, name, group, description, isSystemProtected: false });
-    await CustomFieldDefinition.insertMany(fields.map((field, order) => ({ moduleId: module._id, fieldKey: field.fieldKey || keyFor(field.excelColumnName || field.label), excelColumnName: field.excelColumnName || field.label, label: field.label || field.excelColumnName, type: field.type || 'text', required: Boolean(field.required), options: field.options || [], order, enabled: field.enabled !== false, isSensitive: Boolean(field.isSensitive) })));
+    await CustomFieldDefinition.insertMany(fields.map((field, order) => ({ moduleId: module._id, fieldKey: field.fieldKey || keyFor(field.excelColumnName || field.label), excelColumnName: field.excelColumnName || field.label, label: field.label || field.excelColumnName, type: field.type || 'text', placeholder: field.placeholder || '', required: Boolean(field.required), options: Array.isArray(field.options) ? field.options : [], order, enabled: field.enabled !== false, isSensitive: Boolean(field.isSensitive) })));
     await audit('create', 'licenceModule', module._id);
     res.status(201).json({ success: true, data: module });
   } catch (error) { next(error); }
