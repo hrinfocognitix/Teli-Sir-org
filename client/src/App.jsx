@@ -1,5 +1,5 @@
 import { useState, useEffect, useMemo, useRef, useCallback } from 'react';
-import * as XLSX from 'xlsx';
+import * as XLSX from 'xlsx-js-style';
 import {
   Users,
   Clock,
@@ -38,6 +38,21 @@ const CLIENT_COLUMNS = [
   ['psiEcNumber', 'PSI EC NUMBER'], ['gstIpsClaim', 'GST IPS CLAIM'], ['interestClaim', 'INTEREST CLAIM'], ['powerTariffClaim', 'POWER TARIFF CLAIM'], ['pmfmeId', 'PMFME ID'],
   ['pmfmePassword', 'PMFME PASSWORD'], ['cmegpPmegpId', 'CMEGP/PMEGP ID'], ['cmegpPmegpPassword', 'CMEGP/PMEGP PASSWORD'], ['status', 'STATUS']
 ];
+
+const EXCEL_HEADER_STYLE = {
+  fill: { patternType: 'solid', fgColor: { rgb: '1E3A5F' } },
+  font: { bold: true, color: { rgb: 'FFFFFF' } },
+  alignment: { horizontal: 'center', vertical: 'center', wrapText: true },
+  border: { bottom: { style: 'thin', color: { rgb: '0F172A' } } }
+};
+
+function styleExcelHeaders(sheet, headers) {
+  headers.forEach((_, column) => {
+    const cell = sheet[XLSX.utils.encode_cell({ r: 0, c: column })];
+    if (cell) cell.s = EXCEL_HEADER_STYLE;
+  });
+  sheet['!rows'] = [{ hpt: 28 }];
+}
 
 // --- COLOR MATRIX & URGENCY LOGIC ---
 function calculateDueStatus(dueDateStr, paymentStatus) {
@@ -130,6 +145,7 @@ export default function App() {
   const [showPasswordsMap, setShowPasswordsMap] = useState({});
 
   const [searchQuery, setSearchQuery] = useState('');
+  const [globalRegisterResults, setGlobalRegisterResults] = useState([]);
   const [serviceFilter, setServiceFilter] = useState('ALL');
   const [urgencyFilter, setUrgencyFilter] = useState('ALL');
 
@@ -175,6 +191,15 @@ export default function App() {
       .then(([modules, dashboard]) => { setLicenceModules(modules); setLicenceDashboard(dashboard); })
       .catch(error => setToast({ message: `Could not load licence register: ${error.message}`, type: 'error' }));
   }, [isAuthenticated]);
+
+  useEffect(() => {
+    const query = searchQuery.trim();
+    if (!isAuthenticated || !query) { setGlobalRegisterResults([]); return undefined; }
+    const timer = setTimeout(() => {
+      api.globalSearch(query).then(setGlobalRegisterResults).catch(() => setGlobalRegisterResults([]));
+    }, 250);
+    return () => clearTimeout(timer);
+  }, [isAuthenticated, searchQuery]);
 
   const showToast = (message, type = 'info') => {
     setToast({ message, type });
@@ -304,6 +329,7 @@ export default function App() {
   const exportToExcel = () => {
     const rows = clients.map(client => Object.fromEntries(CLIENT_COLUMNS.map(([key, label]) => [label, client[key] || ''])));
     const worksheet = XLSX.utils.json_to_sheet(rows, { header: CLIENT_COLUMNS.map(([, label]) => label) });
+    styleExcelHeaders(worksheet, CLIENT_COLUMNS.map(([, label]) => label));
     worksheet['!cols'] = CLIENT_COLUMNS.map(([, label]) => ({ wch: Math.max(14, Math.min(36, label.length + 4)) }));
     const workbook = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(workbook, worksheet, 'Client Records');
@@ -789,6 +815,7 @@ export default function App() {
                   </div>
                 </div>
 
+                {searchQuery.trim() && <div className="border-b border-indigo-100 bg-indigo-50/60 px-4 py-3"><p className="mb-2 text-[10px] font-bold uppercase tracking-wider text-indigo-800">Group A, B & C register matches ({globalRegisterResults.length})</p>{globalRegisterResults.length ? <div className="flex flex-wrap gap-2">{globalRegisterResults.map(result => <button key={result.recordId} onClick={() => setActiveTab(result.moduleKey === 'fssai' ? 'fssai' : `module:${result.moduleKey}`)} className="max-w-full rounded-lg border border-indigo-200 bg-white px-3 py-2 text-left text-xs text-slate-700 shadow-sm hover:border-indigo-400"><span className="font-bold text-indigo-700">Group {result.group} · {result.moduleName}</span><span className="ml-2 text-slate-600">{result.values?.['FIRM NAME'] || result.values?.['APPLICANT NAME'] || Object.values(result.values || {}).find(Boolean) || 'Matching record'}</span></button>)}</div> : <p className="text-xs text-slate-500">No matching records in Group A, B, or C.</p>}</div>}
                 <div className="flex items-center justify-between border-b border-slate-100 bg-slate-50 px-4 py-2 text-[11px] text-slate-600">
                   <span><strong className="text-slate-900">{filteredClients.length}</strong> of {clients.length} client records shown</span>
                   {searchQuery && <button onClick={() => setSearchQuery('')} className="font-bold text-indigo-700 hover:text-indigo-900">Clear global search</button>}
@@ -1196,6 +1223,7 @@ function DynamicModuleView({ moduleKey, onRefreshModules, onNavigate, notify }) 
   const [records, setRecords] = useState([]);
   const [editing, setEditing] = useState(null);
   const [revealedCredentials, setRevealedCredentials] = useState({});
+  const [formCredentialVisibility, setFormCredentialVisibility] = useState({});
   const [query, setQuery] = useState('');
   const [status, setStatus] = useState('');
   const [isLoading, setIsLoading] = useState(true);
@@ -1216,14 +1244,15 @@ function DynamicModuleView({ moduleKey, onRefreshModules, onNavigate, notify }) 
   useEffect(() => { const timer = setTimeout(() => { load().catch(() => {}); }, 0); return () => clearTimeout(timer); }, [load]);
   const save = async (event) => { event.preventDefault(); const values = Object.fromEntries(new FormData(event.currentTarget)); schema.fields.filter(field => field.type === 'checkbox').forEach(field => { values[field.excelColumnName] = event.currentTarget.elements[field.excelColumnName]?.checked || false; }); const invalidPhone = schema.fields.find(field => field.type === 'phone' && values[field.excelColumnName] && !/^\d{10}$/.test(String(values[field.excelColumnName]).replace(/[\s-]/g, ''))); const invalidDate = schema.fields.find(field => field.type === 'date' && values[field.excelColumnName] && !/^\d{2}\/\d{2}\/\d{4}$/.test(String(values[field.excelColumnName]).trim())); if (invalidPhone) return notify(`${invalidPhone.label} must be exactly 10 digits.`, 'error'); if (invalidDate) return notify(`${invalidDate.label} must use DD/MM/YYYY format.`, 'error'); try { await api.saveFormRecord(moduleKey, { ...(editing || {}), values }); setEditing(null); await load(); onRefreshModules(); notify('Licence record saved securely', 'success'); } catch (error) { notify(error.message, 'error'); } };
   const importWorkbook = async event => { const file = event.target.files?.[0]; if (!file || !schema) return; const workbook = XLSX.read(await file.arrayBuffer(), { type: 'array' }); const sheet = workbook.Sheets[schema.name]; if (!sheet) return notify(`Sheet “${schema.name}” was not found.`, 'error'); const rows = XLSX.utils.sheet_to_json(sheet, { defval: '' }); const expected = schema.fields.map(field => field.excelColumnName); const missing = expected.filter(column => !Object.keys(rows[0] || {}).includes(column)); if (missing.length) return notify(`Import stopped: missing ${missing.join(', ')}`, 'error'); const result = await api.importFormRows(moduleKey, rows); notify(`${result.results.filter(item => item.status === 'imported').length} rows imported; ${result.results.filter(item => item.status === 'duplicate').length} duplicates skipped.`, 'success'); await load(); onRefreshModules(); event.target.value = ''; };
-  const exportWorkbook = () => { const output = records.map(record => Object.fromEntries(schema.fields.map(field => [field.excelColumnName, record.values?.[field.excelColumnName] || '']))); const sheet = XLSX.utils.json_to_sheet(output, { header: schema.fields.map(field => field.excelColumnName) }); const workbook = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(workbook, sheet, schema.name.slice(0, 31)); XLSX.writeFile(workbook, `${schema.name} register.xlsx`); };
+  const exportWorkbook = () => { const headers = schema.fields.map(field => field.excelColumnName); const output = records.map(record => Object.fromEntries(schema.fields.map(field => [field.excelColumnName, record.values?.[field.excelColumnName] || '']))); const sheet = XLSX.utils.json_to_sheet(output, { header: headers }); styleExcelHeaders(sheet, headers); const workbook = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(workbook, sheet, schema.name.slice(0, 31)); XLSX.writeFile(workbook, `${schema.name} register.xlsx`); };
   const controlFor = field => {
-    const common = { name: field.excelColumnName, required: field.required, defaultValue: editing.values?.[field.excelColumnName] || '', autoComplete: field.isSensitive ? 'new-password' : undefined, className: 'mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-sm font-normal outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-100' };
+    const common = { name: field.excelColumnName, required: field.required, defaultValue: field.isSensitive && editing.recordId ? '' : editing.values?.[field.excelColumnName] || '', autoComplete: field.isSensitive ? 'new-password' : undefined, className: 'mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-sm font-normal outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-100' };
     if (field.type === 'textarea') return <textarea {...common} rows="3" />;
     if (field.type === 'dropdown') return <select {...common}><option value="">Select…</option>{field.options.map(option => <option key={option}>{option}</option>)}</select>;
     if (field.type === 'checkbox') return <input name={field.excelColumnName} type="checkbox" defaultChecked={Boolean(editing.values?.[field.excelColumnName])} className="mt-2 h-4 w-4 rounded border-slate-300 text-indigo-600" />;
     if (field.type === 'date') return <input {...common} type="text" inputMode="numeric" maxLength="10" pattern="\\d{2}/\\d{2}/\\d{4}" placeholder="DD/MM/YYYY" />;
-    return <input {...common} type={field.type === 'phone' ? 'tel' : field.type} inputMode={field.type === 'phone' ? 'numeric' : undefined} maxLength={field.type === 'phone' ? 10 : undefined} pattern={field.type === 'phone' ? '\\d{10}' : undefined} placeholder={field.isSensitive && editing.recordId ? 'Leave blank to retain encrypted value' : field.type === 'phone' ? '10 digit mobile number' : ''} />;
+    if (field.isSensitive) return <div className="relative"><input {...common} type={formCredentialVisibility[field.fieldKey] ? 'text' : 'password'} className={`${common.className} pr-10`} placeholder={editing.recordId ? 'Leave blank to retain encrypted value' : ''} /><button type="button" onClick={() => setFormCredentialVisibility(current => ({ ...current, [field.fieldKey]: !current[field.fieldKey] }))} title={formCredentialVisibility[field.fieldKey] ? 'Hide value' : 'Show value'} className="absolute bottom-2 right-2 rounded-lg p-1.5 text-indigo-700 hover:bg-indigo-100">{formCredentialVisibility[field.fieldKey] ? <EyeOff className="h-4 w-4"/> : <Eye className="h-4 w-4"/>}</button></div>;
+    return <input {...common} type={field.type === 'phone' ? 'tel' : field.type} inputMode={field.type === 'phone' ? 'numeric' : undefined} maxLength={field.type === 'phone' ? 10 : undefined} pattern={field.type === 'phone' ? '\\d{10}' : undefined} placeholder={field.type === 'phone' ? '10 digit mobile number' : ''} />;
   };
   if (isLoading && !schema) return <div className="rounded-2xl border border-slate-200 bg-white p-6 text-sm text-slate-500">Loading register…</div>;
   if (!schema) return <div className="rounded-2xl border border-slate-200 bg-white p-8 text-center"><ShieldAlert className="mx-auto h-7 w-7 text-amber-500"/><h3 className="mt-3 font-bold text-slate-800">Register not available</h3><p className="mt-1 text-sm text-slate-500">{loadError || 'No matching register was found.'}</p><button onClick={() => load().catch(() => {})} className="mt-4 rounded-xl bg-slate-900 px-4 py-2 text-xs font-semibold text-white">Try again</button></div>;

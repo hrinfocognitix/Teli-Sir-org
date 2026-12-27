@@ -71,6 +71,7 @@ export const api = {
   }),
   clearWhatsappLogs: () => request('/whatsapp/logs', { method: 'DELETE' }),
   getForms: async () => (await request('/forms')).data,
+  globalSearch: async (query) => (await request(`/global-search?q=${encodeURIComponent(query)}`)).data,
   createForm: async (form) => (await request('/forms', { method: 'POST', body: JSON.stringify(form) })).data,
   archiveForm: (key) => request(`/forms/${key}/archive`, { method: 'PUT' }),
   getFormSchema: async (key) => (await request(`/forms/${key}/schema`)).data,

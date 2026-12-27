@@ -330,6 +330,22 @@ app.get('/api/forms', async (req, res, next) => {
     res.json({ success: true, data: modules.map(item => ({ ...item, recordCount: countMap.get(String(item._id)) || 0 })) });
   } catch (error) { next(error); }
 });
+app.get('/api/global-search', async (req, res, next) => {
+  try {
+    const query = String(req.query.q || '').trim();
+    if (!query) return res.json({ success: true, data: [] });
+    const pattern = new RegExp(query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
+    const results = await LicenceRecord.aggregate([
+      { $match: { archived: false, $expr: { $regexMatch: { input: { $toString: '$values' }, regex: pattern } } } },
+      { $lookup: { from: 'licencemodules', localField: 'moduleId', foreignField: '_id', as: 'module' } },
+      { $unwind: '$module' },
+      { $match: { 'module.group': { $in: ['A', 'B', 'C'] }, 'module.isArchived': false } },
+      { $project: { recordId: 1, values: 1, moduleKey: '$module.key', moduleName: '$module.name', group: '$module.group' } },
+      { $limit: 30 }
+    ]);
+    res.json({ success: true, data: results });
+  } catch (error) { next(error); }
+});
 app.post('/api/forms', async (req, res, next) => {
   try {
     const { name, group = 'Custom', description = '', fields = [] } = req.body;
