@@ -46,12 +46,20 @@ const EXCEL_HEADER_STYLE = {
   border: { bottom: { style: 'thin', color: { rgb: '0F172A' } } }
 };
 
-function styleExcelHeaders(sheet, headers) {
-  headers.forEach((_, column) => {
+function styleExcelHeaders(sheet, headers, rows = []) {
+  headers.forEach((header, column) => {
     const cell = sheet[XLSX.utils.encode_cell({ r: 0, c: column })];
     if (cell) cell.s = EXCEL_HEADER_STYLE;
   });
-  sheet['!rows'] = [{ hpt: 28 }];
+  sheet['!cols'] = headers.map((header) => {
+    const headerLength = String(header || '').length;
+    const maxCellLength = rows.reduce((max, row) => {
+      const val = row?.[header];
+      return Math.max(max, val == null ? 0 : String(val).length);
+    }, 0);
+    return { wch: Math.min(50, Math.max(16, headerLength + 6, maxCellLength + 3)) };
+  });
+  sheet['!rows'] = [{ hpt: 32 }];
 }
 
 // --- COLOR MATRIX & URGENCY LOGIC ---
@@ -402,8 +410,7 @@ export default function App() {
   const exportToExcel = () => {
     const rows = clients.map(client => Object.fromEntries(CLIENT_COLUMNS.map(([key, label]) => [label, client[key] || ''])));
     const worksheet = XLSX.utils.json_to_sheet(rows, { header: CLIENT_COLUMNS.map(([, label]) => label) });
-    styleExcelHeaders(worksheet, CLIENT_COLUMNS.map(([, label]) => label));
-    worksheet['!cols'] = CLIENT_COLUMNS.map(([, label]) => ({ wch: Math.max(14, Math.min(36, label.length + 4)) }));
+    styleExcelHeaders(worksheet, CLIENT_COLUMNS.map(([, label]) => label), rows);
     const workbook = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(workbook, worksheet, 'Client Records');
     XLSX.writeFile(workbook, `Maruti_Teli_Client_Records_${new Date().toISOString().slice(0, 10)}.xlsx`);
@@ -1163,7 +1170,10 @@ export default function App() {
           })()}
 
           {/* VIEW 3: FSSAI LICENSE CERTIFICATES */}
-          {activeTab === 'fssai' && (
+          {activeTab === 'fssai' && (() => {
+            const registerFssai = allLicenceRecords.filter(r => r.moduleKey === 'fssai');
+            const totalFssaiCount = fssaiRecords.length + registerFssai.length;
+            return (
             <div className="space-y-4">
               <div className="flex items-center justify-between">
                 <div>
@@ -1187,58 +1197,21 @@ export default function App() {
                 </div>
               </div>
 
-              {allLicenceRecords.some(r => r.moduleKey === 'fssai') && (
-                <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
-                  <div className="px-4 py-3 border-b border-slate-200 bg-slate-50 flex items-center justify-between">
-                    <span className="text-xs font-bold text-slate-700">
-                      FSSAI Register Records ({allLicenceRecords.filter(r => r.moduleKey === 'fssai').length})
-                    </span>
-                    <button onClick={() => setActiveTab('module:fssai')} className="text-xs font-semibold text-indigo-700 hover:text-indigo-900">
-                      Manage / Import / Export →
-                    </button>
-                  </div>
-                  <div className="overflow-x-auto">
-                    <table className="w-full text-left border-collapse text-xs">
-                      <thead>
-                        <tr className="border-b border-slate-200 text-slate-500 text-[11px] font-bold uppercase tracking-wider bg-white">
-                          <th className="py-2.5 px-4">Firm Name</th>
-                          <th className="py-2.5 px-4">Applicant</th>
-                          <th className="py-2.5 px-4">Mobile / Email</th>
-                          <th className="py-2.5 px-4">Valid Date</th>
-                          <th className="py-2.5 px-4">Status</th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-slate-100">
-                        {allLicenceRecords.filter(r => r.moduleKey === 'fssai').map(r => {
-                          const v = r.values || {};
-                          return (
-                            <tr key={r.recordId} className="hover:bg-slate-50">
-                              <td className="py-2.5 px-4 font-bold text-slate-900">{v['FIRM NAME'] || '—'}</td>
-                              <td className="py-2.5 px-4 text-slate-700">{v['APPLICANT NAME'] || '—'}</td>
-                              <td className="py-2.5 px-4 text-slate-600">{v['MOBILE NO.'] || '—'}{v['EMAIL ID'] ? ` · ${v['EMAIL ID']}` : ''}</td>
-                              <td className="py-2.5 px-4 text-slate-600">{v['VALID DATE'] || v['ISSUE DATE'] || '—'}</td>
-                              <td className="py-2.5 px-4"><StatusBadge status={r.computedStatus} /></td>
-                            </tr>
-                          );
-                        })}
-                      </tbody>
-                    </table>
-                  </div>
-                </div>
-              )}
-
               <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
                 <div className="px-4 py-3 border-b border-slate-200 bg-slate-50 flex items-center justify-between">
                   <span className="text-xs font-bold text-slate-700">
-                    FSSAI License Records ({fssaiRecords.length})
+                    FSSAI License Records ({totalFssaiCount})
                   </span>
+                  <button onClick={() => setActiveTab('module:fssai')} className="text-xs font-semibold text-indigo-700 hover:text-indigo-900">
+                    Import / Export Excel →
+                  </button>
                 </div>
                 <div className="overflow-x-auto">
                   <table className="w-full text-left border-collapse text-xs">
                     <thead>
                       <tr className="border-b border-slate-200 text-slate-500 text-[11px] font-bold uppercase tracking-wider bg-white">
                         <th className="py-3 px-4">Firm Name &amp; Location</th>
-                        <th className="py-3 px-4">License / User ID</th>
+                        <th className="py-3 px-4">Applicant / License ID</th>
                         <th className="py-3 px-4">Password</th>
                         <th className="py-3 px-4">Mobile &amp; Email</th>
                         <th className="py-3 px-4">Issue / Valid / Renewal</th>
@@ -1249,7 +1222,7 @@ export default function App() {
                       {fssaiRecords.map(record => {
                         const isVisible = showPasswordsMap[record.id];
                         return (
-                          <tr key={record.id} className="hover:bg-slate-50 transition">
+                          <tr key={`fssai-${record.id}`} className="hover:bg-slate-50 transition">
                             <td className="py-3 px-4">
                               <div className="font-bold text-slate-900">{record.firmName}</div>
                               {record.address && <div className="text-[11px] text-slate-500">{record.address}</div>}
@@ -1300,10 +1273,43 @@ export default function App() {
                           </tr>
                         );
                       })}
-                      {!fssaiRecords.length && (
+                      {registerFssai.map(r => {
+                        const v = r.values || {};
+                        return (
+                          <tr key={`reg-${r.recordId}`} className="hover:bg-slate-50 transition">
+                            <td className="py-3 px-4">
+                              <div className="font-bold text-slate-900">{v['FIRM NAME'] || '—'}</div>
+                              {v['ADDRESS'] && <div className="text-[11px] text-slate-500">{v['ADDRESS']}</div>}
+                            </td>
+                            <td className="py-3 px-4">
+                              <div className="font-semibold text-slate-900">{v['APPLICANT NAME'] || '—'}</div>
+                              {v['REGISTRATION TYPE'] && <div className="text-[11px] text-slate-500">{v['REGISTRATION TYPE']}</div>}
+                            </td>
+                            <td className="py-3 px-4 font-mono text-slate-500">••••••••</td>
+                            <td className="py-3 px-4">
+                              <div className="font-semibold text-slate-800">{v['MOBILE NO.'] || 'N/A'}</div>
+                              {v['EMAIL ID'] && <div className="text-[11px] text-slate-500">{v['EMAIL ID']}</div>}
+                            </td>
+                            <td className="py-3 px-4 text-[11px] space-y-0.5">
+                              <div><span className="text-slate-400">Issue:</span> <span className="font-semibold text-slate-700">{v['ISSUE DATE'] || 'N/A'}</span></div>
+                              <div><span className="text-slate-400">Valid:</span> <span className="font-semibold text-amber-600">{v['VALID DATE'] || 'N/A'}</span></div>
+                              <div><StatusBadge status={r.computedStatus} /></div>
+                            </td>
+                            <td className="py-3 px-4 text-right whitespace-nowrap">
+                              <button
+                                onClick={() => setActiveTab('module:fssai')}
+                                className="px-2.5 py-1 text-[11px] font-semibold text-indigo-700 bg-indigo-50 hover:bg-indigo-100 rounded-lg border border-indigo-200"
+                              >
+                                Manage
+                              </button>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                      {!totalFssaiCount && (
                         <tr>
                           <td colSpan="6" className="px-4 py-8 text-center text-slate-400">
-                            No direct FSSAI records added yet. Click &ldquo;Add FSSAI Record&rdquo; to add one.
+                            No FSSAI records found. Click &ldquo;Add FSSAI Record&rdquo; or import from &ldquo;Open Register Table&rdquo;.
                           </td>
                         </tr>
                       )}
@@ -1312,7 +1318,8 @@ export default function App() {
                 </div>
               </div>
             </div>
-          )}
+            );
+          })()}
 
           {/* VIEW 4: URGENT & EXPIRING */}
           {activeTab === 'expiring' && (
@@ -1698,7 +1705,7 @@ function DynamicModuleView({ moduleKey, onRefreshModules, onNavigate, notify }) 
   useEffect(() => { const timer = setTimeout(() => { load().catch(() => {}); }, 0); return () => clearTimeout(timer); }, [load]);
   const save = async (event) => { event.preventDefault(); const values = Object.fromEntries(new FormData(event.currentTarget)); schema.fields.filter(field => field.type === 'checkbox').forEach(field => { values[field.excelColumnName] = event.currentTarget.elements[field.excelColumnName]?.checked || false; }); schema.fields.filter(field => field.type === 'date' && /^\d{4}-\d{2}-\d{2}$/.test(String(values[field.excelColumnName] || ''))).forEach(field => { const [year, month, day] = values[field.excelColumnName].split('-'); values[field.excelColumnName] = `${day}/${month}/${year}`; }); const invalidPhone = schema.fields.find(field => field.type === 'phone' && values[field.excelColumnName] && !/^\d{10}$/.test(String(values[field.excelColumnName]).replace(/[\s-]/g, ''))); const invalidDate = schema.fields.find(field => field.type === 'date' && values[field.excelColumnName] && !/^\d{2}\/\d{2}\/\d{4}$/.test(String(values[field.excelColumnName]).trim())); if (invalidPhone) return notify(`${invalidPhone.label} must be exactly 10 digits.`, 'error'); if (invalidDate) return notify(`${invalidDate.label} must use DD/MM/YYYY format.`, 'error'); try { await api.saveFormRecord(moduleKey, { ...(editing || {}), values }); setEditing(null); await load(); onRefreshModules(); notify('Licence record saved securely', 'success'); } catch (error) { notify(error.message, 'error'); } };
   const importWorkbook = async event => { const file = event.target.files?.[0]; if (!file || !schema) return; const workbook = XLSX.read(await file.arrayBuffer(), { type: 'array' }); const sheet = workbook.Sheets[schema.name]; if (!sheet) return notify(`Sheet “${schema.name}” was not found.`, 'error'); const rows = XLSX.utils.sheet_to_json(sheet, { defval: '' }); const expected = schema.fields.map(field => field.excelColumnName); const missing = expected.filter(column => !Object.keys(rows[0] || {}).includes(column)); if (missing.length) return notify(`Import stopped: missing ${missing.join(', ')}`, 'error'); const result = await api.importFormRows(moduleKey, rows); notify(`${result.results.filter(item => item.status === 'imported').length} rows imported; ${result.results.filter(item => item.status === 'duplicate').length} duplicates skipped.`, 'success'); await load(); onRefreshModules(); event.target.value = ''; };
-  const exportWorkbook = () => { const headers = schema.fields.map(field => field.excelColumnName); const output = records.map(record => Object.fromEntries(schema.fields.map(field => [field.excelColumnName, record.values?.[field.excelColumnName] || '']))); const sheet = XLSX.utils.json_to_sheet(output, { header: headers }); styleExcelHeaders(sheet, headers); const workbook = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(workbook, sheet, schema.name.slice(0, 31)); XLSX.writeFile(workbook, `${schema.name} register.xlsx`); };
+  const exportWorkbook = () => { const headers = schema.fields.map(field => field.excelColumnName); const output = records.map(record => Object.fromEntries(schema.fields.map(field => [field.excelColumnName, record.values?.[field.excelColumnName] || '']))); const sheet = XLSX.utils.json_to_sheet(output, { header: headers }); styleExcelHeaders(sheet, headers, output); const workbook = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(workbook, sheet, schema.name.slice(0, 31)); XLSX.writeFile(workbook, `${schema.name} register.xlsx`); };
   const controlFor = field => {
     const common = { name: field.excelColumnName, required: field.required, defaultValue: field.isSensitive && editing.recordId ? '' : editing.values?.[field.excelColumnName] || '', autoComplete: field.isSensitive ? 'new-password' : undefined, className: 'mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-sm font-normal outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-100' };
     if (field.type === 'textarea') return <textarea {...common} placeholder={field.placeholder || ''} rows="3" />;
