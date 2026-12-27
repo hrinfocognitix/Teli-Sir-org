@@ -10,17 +10,31 @@ dotenv.config();
 const app = express();
 const PORT = process.env.PORT || 5001;
 let databaseConnected = false;
+const normalizeOrigin = value => String(value || '').trim().replace(/^['"]|['"]$/g, '').replace(/\/+$/, '');
 const allowedOrigins = (process.env.CORS_ORIGIN || 'http://localhost:5173,http://localhost:5174')
   .split(',')
-  .map(origin => origin.trim())
+  .map(normalizeOrigin)
   .filter(Boolean);
+
+function isOriginAllowed(origin) {
+  const normalized = normalizeOrigin(origin);
+  return allowedOrigins.some(allowed => {
+    if (allowed === '*') return true;
+    if (allowed.includes('*')) {
+      const pattern = new RegExp(`^${allowed.replace(/[.+?^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*')}$`);
+      return pattern.test(normalized);
+    }
+    return allowed === normalized;
+  });
+}
 
 // Middleware
 app.use(cors({
   origin(origin, callback) {
     // Allow non-browser clients and only the configured browser origins.
-    if (!origin || allowedOrigins.includes(origin)) return callback(null, true);
-    return callback(new Error('Origin is not allowed by CORS'));
+    if (!origin || isOriginAllowed(origin)) return callback(null, true);
+    console.warn(`[CORS] Blocked origin: ${origin}. Allowed: ${allowedOrigins.join(', ')}`);
+    return callback(null, false);
   }
 }));
 app.use(express.json());
