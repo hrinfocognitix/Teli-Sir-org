@@ -221,13 +221,56 @@ export default function App() {
   }, [isAuthenticated, activeTab === 'clients']);
 
   useEffect(() => {
-    const query = searchQuery.trim();
+    const query = searchQuery.trim().toLowerCase();
     if (!isAuthenticated || !query) { setGlobalRegisterResults([]); return undefined; }
+
+    const localMatches = [
+      ...allLicenceRecords
+        .filter(record => Object.values(record.values || {}).some(val => String(val || '').toLowerCase().includes(query)))
+        .map(record => ({
+          recordId: record.recordId,
+          values: record.values,
+          moduleKey: record.moduleKey,
+          moduleName: record.moduleName,
+          group: record.group
+        })),
+      ...fssaiRecords
+        .filter(record => Object.values(record || {}).some(val => String(val || '').toLowerCase().includes(query)))
+        .map(record => ({
+          recordId: `fssai-${record.id}`,
+          values: { 'FIRM NAME': record.firmName, 'APPLICANT NAME': record.licenseNoUserId, 'MOBILE NO.': record.mobNo },
+          moduleKey: 'fssai',
+          moduleName: 'FSSAI CERTIFICATES',
+          group: 'A'
+        }))
+    ].slice(0, 30);
+
+    setGlobalRegisterResults(localMatches);
+
+    let isCurrent = true;
     const timer = setTimeout(() => {
-      api.globalSearch(query).then(setGlobalRegisterResults).catch(() => setGlobalRegisterResults([]));
+      api.globalSearch(searchQuery.trim())
+        .then(remoteResults => {
+          if (!isCurrent || !Array.isArray(remoteResults)) return;
+          setGlobalRegisterResults(current => {
+            const seen = new Set(current.map(item => item.recordId));
+            const merged = [...current];
+            remoteResults.forEach(item => {
+              if (!seen.has(item.recordId)) {
+                seen.add(item.recordId);
+                merged.push(item);
+              }
+            });
+            return merged.slice(0, 30);
+          });
+        })
+        .catch(() => {});
     }, 250);
-    return () => clearTimeout(timer);
-  }, [isAuthenticated, searchQuery]);
+    return () => {
+      isCurrent = false;
+      clearTimeout(timer);
+    };
+  }, [isAuthenticated, searchQuery, allLicenceRecords, fssaiRecords]);
 
   const showToast = (message, type = 'info') => {
     setToast({ message, type });
