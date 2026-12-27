@@ -1215,12 +1215,12 @@ export default function App() {
                 id: `fssai-${r.id}`,
                 group: 'A',
                 firmName: r.firmName || '—',
-                applicantName: r.licenseNoUserId || 'FSSAI Certificate',
+                applicantName: r.applicantName || r.licenseNoUserId || 'FSSAI Certificate',
                 category: 'Group A · FSSAI CERTIFICATES',
                 mobile: r.mobNo || '—',
                 email: r.emailId || '—',
-                status: r.validUpto ? 'Active' : 'Recorded',
-                date: r.validUpto || r.renewalDate || r.issueDate || '—',
+                status: r.validDate || r.validUpto ? 'Active' : 'Recorded',
+                date: formatToDDMMYYYY(r.validDate || r.validUpto || r.renewalDate || r.issueDate || ''),
                 sourceType: 'fssai',
                 moduleKey: 'fssai'
               })),
@@ -1235,15 +1235,15 @@ export default function App() {
                   mobile: v['MOBILE NO.'] || '—',
                   email: v['EMAIL ID'] || '—',
                   status: r.computedStatus || 'ACTIVE',
-                  date: v['VALID DATE'] || v['VALIDITY'] || v['ISSUE DATE'] || v['DATE'] || '—',
+                  date: formatToDDMMYYYY(v['VALID DATE'] || v['VALIDITY'] || v['ISSUE DATE'] || v['DATE'] || ''),
                   sourceType: 'module',
                   moduleKey: r.moduleKey
                 };
               })
-            ].sort((a, b) => {
-              const order = { A: 1, B: 2, C: 3 };
-              return (order[a.group] || 9) - (order[b.group] || 9);
-            });
+            ].map(item => ({
+              ...item,
+              urgency: calculateDueStatus(item.date, item.sourceType === 'client' ? item.raw?.paymentStatus : 'Pending')
+            })).sort((a, b) => a.urgency.daysDiff - b.urgency.daysDiff);
             const q = clientListQuery.trim().toLowerCase();
             const visibleClients = unifiedClients.filter(item => {
               if (clientGroupFilter !== 'ALL' && item.group !== clientGroupFilter) return false;
@@ -1304,7 +1304,7 @@ export default function App() {
                       </thead>
                       <tbody className="divide-y divide-slate-100 text-xs">
                         {visibleClients.map(item => (
-                          <tr key={item.id} className="hover:bg-slate-50 transition">
+                          <tr key={item.id} className={`hover:bg-slate-50 transition ${item.urgency.rowClass}`}>
                             <td className="py-3 px-4 font-bold text-slate-900">{item.firmName}</td>
                             <td className="py-3 px-4 text-slate-700">{item.applicantName}</td>
                             <td className="py-3 px-4">
@@ -1317,10 +1317,10 @@ export default function App() {
                               {item.email !== '—' && <div className="text-[11px] text-slate-400">{item.email}</div>}
                             </td>
                             <td className="py-3 px-4">
-                              <span className="inline-block px-2 py-0.5 text-[10px] font-bold rounded-full border bg-slate-50 text-slate-700 border-slate-200">
-                                {item.status}
+                              <span className={`inline-block px-2 py-0.5 text-[10px] rounded-full border ${item.urgency.bgBadge}`}>
+                                {item.urgency.label}
                               </span>
-                              {item.date !== '—' && <div className="text-[11px] text-slate-500 mt-0.5">{item.date}</div>}
+                              {item.date && item.date !== '—' && <div className="text-[11px] text-slate-500 mt-0.5">{item.date}</div>}
                             </td>
                             <td className="py-3 px-4 text-right space-x-1">
                               {item.sourceType === 'client' ? (
@@ -1436,97 +1436,114 @@ export default function App() {
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100">
-                      {fssaiRecords.map(record => {
-                        const isVisible = showPasswordsMap[record.id];
-                        const validDate = formatToDDMMYYYY(record.validDate || record.validUpto || record.renewalDate || '');
-                        const issueDate = formatToDDMMYYYY(record.issueDate || '');
-                        const status = calculateDueStatus(validDate, 'Pending');
-                        return (
-                          <tr key={`fssai-${record.id}`} className={`hover:bg-slate-50 transition ${status.rowClass}`}>
-                            <td className="py-3 px-4 font-bold text-slate-900">{record.firmName || '—'}</td>
-                            <td className="py-3 px-4 text-slate-700">{record.applicantName || '—'}</td>
-                            <td className="py-3 px-4 text-slate-600 max-w-48 truncate">{record.address || '—'}</td>
-                            <td className="py-3 px-4 text-slate-600">{record.activity || '—'}</td>
-                            <td className="py-3 px-4 text-slate-600">{record.emailId || '—'}</td>
-                            <td className="py-3 px-4 font-semibold text-slate-800">{record.mobNo || '—'}</td>
-                            <td className="py-3 px-4 font-mono text-slate-900">{record.userId || record.licenseNoUserId || '—'}</td>
-                            <td className="py-3 px-4 font-mono">
-                              <div className="flex items-center gap-1.5">
-                                <span className="text-slate-800">{isVisible ? (record.password || '—') : '••••••••'}</span>
-                                <button onClick={() => toggleFssaiPassword(record.id)} className="text-slate-400 hover:text-slate-600">
-                                  {isVisible ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
-                                </button>
-                              </div>
-                            </td>
-                            <td className="py-3 px-4 text-slate-700 whitespace-nowrap">{issueDate || '—'}</td>
-                            <td className="py-3 px-4 font-semibold text-slate-800 whitespace-nowrap">{validDate || '—'}</td>
-                            <td className="py-3 px-4">
-                              <span className="px-2 py-0.5 rounded-lg bg-slate-100 border border-slate-200 text-[11px] font-semibold text-slate-700">
-                                {record.registrationType || '—'}
-                              </span>
-                            </td>
-                            <td className="py-3 px-4 whitespace-nowrap">
-                              <span className={`inline-block px-2 py-0.5 text-[10px] rounded-full border ${status.bgBadge}`}>
-                                {status.label}
-                              </span>
-                            </td>
-                            <td className="py-3 px-4 text-right whitespace-nowrap space-x-1">
-                              <button
-                                onClick={() => { setEditingFssai(record); setIsFssaiModalOpen(true); }}
-                                className="p-1.5 text-slate-600 hover:bg-slate-100 rounded-lg"
-                                title="Edit Record"
-                              >
-                                <Edit className="w-4 h-4" />
-                              </button>
-                              <button
-                                onClick={() => handleDeleteFssai(record.id)}
-                                className="p-1.5 text-red-600 hover:bg-red-50 rounded-lg"
-                                title="Delete Record"
-                              >
-                                <Trash2 className="w-4 h-4" />
-                              </button>
-                            </td>
-                          </tr>
-                        );
-                      })}
-                      {registerFssai.map(r => {
-                        const v = r.values || {};
-                        const validDate = formatToDDMMYYYY(v['VALID DATE'] || '');
-                        const issueDate = formatToDDMMYYYY(v['ISSUE DATE'] || '');
-                        const status = calculateDueStatus(validDate, 'Pending');
-                        return (
-                          <tr key={`reg-${r.recordId}`} className={`hover:bg-slate-50 transition ${status.rowClass}`}>
-                            <td className="py-3 px-4 font-bold text-slate-900">{v['FIRM NAME'] || '—'}</td>
-                            <td className="py-3 px-4 text-slate-700">{v['APPLICANT NAME'] || '—'}</td>
-                            <td className="py-3 px-4 text-slate-600 max-w-48 truncate">{v['ADDRESS'] || '—'}</td>
-                            <td className="py-3 px-4 text-slate-600">{v['ACTIVITY'] || '—'}</td>
-                            <td className="py-3 px-4 text-slate-600">{v['EMAIL ID'] || '—'}</td>
-                            <td className="py-3 px-4 font-semibold text-slate-800">{v['MOBILE NO.'] || '—'}</td>
-                            <td className="py-3 px-4 font-mono text-slate-500">{v['USER ID'] || '—'}</td>
-                            <td className="py-3 px-4 font-mono text-slate-500">••••••••</td>
-                            <td className="py-3 px-4 text-slate-700 whitespace-nowrap">{issueDate || '—'}</td>
-                            <td className="py-3 px-4 font-semibold text-slate-800 whitespace-nowrap">{validDate || '—'}</td>
-                            <td className="py-3 px-4">
-                              <span className="px-2 py-0.5 rounded-lg bg-slate-100 border border-slate-200 text-[11px] font-semibold text-slate-700">
-                                {v['REGISTRATION TYPE'] || '—'}
-                              </span>
-                            </td>
-                            <td className="py-3 px-4 whitespace-nowrap">
-                              <span className={`inline-block px-2 py-0.5 text-[10px] rounded-full border ${status.bgBadge}`}>
-                                {status.label}
-                              </span>
-                            </td>
-                            <td className="py-3 px-4 text-right whitespace-nowrap">
-                              <button
-                                onClick={() => setActiveTab('module:fssai')}
-                                className="px-2.5 py-1 text-[11px] font-semibold text-indigo-700 bg-indigo-50 hover:bg-indigo-100 rounded-lg border border-indigo-200"
-                              >
-                                Manage
-                              </button>
-                            </td>
-                          </tr>
-                        );
-                      })}
+                      {[
+                        ...fssaiRecords.map(record => {
+                          const validDate = formatToDDMMYYYY(record.validDate || record.validUpto || record.renewalDate || '');
+                          return {
+                            key: `fssai-${record.id}`,
+                            kind: 'direct',
+                            record,
+                            firmName: record.firmName || '—',
+                            applicantName: record.applicantName || '—',
+                            address: record.address || '—',
+                            activity: record.activity || '—',
+                            emailId: record.emailId || '—',
+                            mobNo: record.mobNo || '—',
+                            userId: record.userId || record.licenseNoUserId || '—',
+                            password: record.password || '—',
+                            issueDate: formatToDDMMYYYY(record.issueDate || ''),
+                            validDate,
+                            registrationType: record.registrationType || '—',
+                            status: calculateDueStatus(validDate, 'Pending')
+                          };
+                        }),
+                        ...registerFssai.map(r => {
+                          const v = r.values || {};
+                          const validDate = formatToDDMMYYYY(v['VALID DATE'] || '');
+                          return {
+                            key: `reg-${r.recordId}`,
+                            kind: 'register',
+                            firmName: v['FIRM NAME'] || '—',
+                            applicantName: v['APPLICANT NAME'] || '—',
+                            address: v['ADDRESS'] || '—',
+                            activity: v['ACTIVITY'] || '—',
+                            emailId: v['EMAIL ID'] || '—',
+                            mobNo: v['MOBILE NO.'] || '—',
+                            userId: v['USER ID'] || '—',
+                            password: '••••••••',
+                            issueDate: formatToDDMMYYYY(v['ISSUE DATE'] || ''),
+                            validDate,
+                            registrationType: v['REGISTRATION TYPE'] || '—',
+                            status: calculateDueStatus(validDate, 'Pending')
+                          };
+                        })
+                      ]
+                        .sort((a, b) => a.status.daysDiff - b.status.daysDiff)
+                        .map(row => {
+                          const isVisible = row.kind === 'direct' && showPasswordsMap[row.record.id];
+                          return (
+                            <tr key={row.key} className={`hover:bg-slate-50 transition ${row.status.rowClass}`}>
+                              <td className="py-3 px-4 font-bold text-slate-900">{row.firmName}</td>
+                              <td className="py-3 px-4 text-slate-700">{row.applicantName}</td>
+                              <td className="py-3 px-4 text-slate-600 max-w-48 truncate">{row.address}</td>
+                              <td className="py-3 px-4 text-slate-600">{row.activity}</td>
+                              <td className="py-3 px-4 text-slate-600">{row.emailId}</td>
+                              <td className="py-3 px-4 font-semibold text-slate-800">{row.mobNo}</td>
+                              <td className="py-3 px-4 font-mono text-slate-900">{row.userId}</td>
+                              <td className="py-3 px-4 font-mono">
+                                {row.kind === 'direct' ? (
+                                  <div className="flex items-center gap-1.5">
+                                    <span className="text-slate-800">{isVisible ? row.password : '••••••••'}</span>
+                                    <button onClick={() => toggleFssaiPassword(row.record.id)} className="text-slate-400 hover:text-slate-600">
+                                      {isVisible ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                                    </button>
+                                  </div>
+                                ) : (
+                                  <span className="text-slate-500">••••••••</span>
+                                )}
+                              </td>
+                              <td className="py-3 px-4 text-slate-700 whitespace-nowrap">{row.issueDate || '—'}</td>
+                              <td className="py-3 px-4 font-semibold text-slate-800 whitespace-nowrap">{row.validDate || '—'}</td>
+                              <td className="py-3 px-4">
+                                <span className="px-2 py-0.5 rounded-lg bg-slate-100 border border-slate-200 text-[11px] font-semibold text-slate-700">
+                                  {row.registrationType}
+                                </span>
+                              </td>
+                              <td className="py-3 px-4 whitespace-nowrap">
+                                <span className={`inline-block px-2 py-0.5 text-[10px] rounded-full border ${row.status.bgBadge}`}>
+                                  {row.status.label}
+                                </span>
+                              </td>
+                              <td className="py-3 px-4 text-right whitespace-nowrap space-x-1">
+                                {row.kind === 'direct' ? (
+                                  <>
+                                    <button
+                                      onClick={() => { setEditingFssai(row.record); setIsFssaiModalOpen(true); }}
+                                      className="p-1.5 text-slate-600 hover:bg-slate-100 rounded-lg"
+                                      title="Edit Record"
+                                    >
+                                      <Edit className="w-4 h-4" />
+                                    </button>
+                                    <button
+                                      onClick={() => handleDeleteFssai(row.record.id)}
+                                      className="p-1.5 text-red-600 hover:bg-red-50 rounded-lg"
+                                      title="Delete Record"
+                                    >
+                                      <Trash2 className="w-4 h-4" />
+                                    </button>
+                                  </>
+                                ) : (
+                                  <button
+                                    onClick={() => setActiveTab('module:fssai')}
+                                    className="px-2.5 py-1 text-[11px] font-semibold text-indigo-700 bg-indigo-50 hover:bg-indigo-100 rounded-lg border border-indigo-200"
+                                  >
+                                    Manage
+                                  </button>
+                                )}
+                              </td>
+                            </tr>
+                          );
+                        })}
                       {!totalFssaiCount && (
                         <tr>
                           <td colSpan="13" className="px-4 py-8 text-center text-slate-400">
@@ -1565,32 +1582,36 @@ export default function App() {
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100 text-xs">
-                    {clients
-                      .filter(c => {
-                        if (c.paymentStatus === 'Paid') return false;
-                        const status = calculateDueStatus(c.dueDate, c.paymentStatus);
-                        return ['OVERDUE', 'EXTREMELY_URGENT', 'URGENT', 'WARNING', 'EARLY'].includes(status.category);
-                      })
-                      .map(c => {
-                        const status = calculateDueStatus(c.dueDate, c.paymentStatus);
-                        return (
-                          <tr key={c.id} className="hover:bg-slate-50">
-                            <td className="py-3 px-4 font-bold text-slate-800">{c.name}</td>
-                            <td className="py-3 px-4 text-slate-600">{c.service}</td>
-                            <td className="py-3 px-4">
-                              <span className={`px-2 py-0.5 rounded-full text-[10px] border ${status.bgBadge}`}>
-                                {status.label}
-                              </span>
-                            </td>
-                            <td className="py-3 px-4 font-semibold">{c.dueDate}</td>
-                            <td className="py-3 px-4 text-center">
-                              <button onClick={() => sendWhatsAppReminder(c)} className="bg-emerald-600 text-white px-3 py-1 rounded-xl text-xs font-semibold">
+                    {dashboardItems
+                      .map(item => ({ ...item, status: calculateDueStatus(item.dueDate, item.paymentStatus) }))
+                      .filter(item => item.paymentStatus !== 'Paid' && ['OVERDUE', 'EXTREMELY_URGENT', 'URGENT', 'WARNING', 'EARLY'].includes(item.status.category))
+                      .sort((a, b) => a.status.daysDiff - b.status.daysDiff)
+                      .map(item => (
+                        <tr key={item.id} className={`hover:bg-slate-50 ${item.status.rowClass}`}>
+                          <td className="py-3 px-4 font-bold text-slate-800">{item.name}</td>
+                          <td className="py-3 px-4 text-slate-600">{item.service}</td>
+                          <td className="py-3 px-4">
+                            <span className={`px-2 py-0.5 rounded-full text-[10px] border ${item.status.bgBadge}`}>
+                              {item.status.label}
+                            </span>
+                          </td>
+                          <td className="py-3 px-4 font-semibold">{item.dueDate || '—'}</td>
+                          <td className="py-3 px-4 text-center">
+                            {item.sourceType === 'client' ? (
+                              <button onClick={() => sendWhatsAppReminder(item.raw)} className="bg-emerald-600 text-white px-3 py-1 rounded-xl text-xs font-semibold">
                                 Dispatch Notice
                               </button>
-                            </td>
-                          </tr>
-                        );
-                      })}
+                            ) : (
+                              <button
+                                onClick={() => setActiveTab(item.moduleKey === 'fssai' ? 'fssai' : `module:${item.moduleKey}`)}
+                                className="px-2.5 py-1 text-[11px] font-semibold text-indigo-700 bg-indigo-50 hover:bg-indigo-100 rounded-lg border border-indigo-200"
+                              >
+                                Open
+                              </button>
+                            )}
+                          </td>
+                        </tr>
+                      ))}
                   </tbody>
                 </table>
               </div>
@@ -1990,7 +2011,7 @@ function DynamicModuleView({ moduleKey, onRefreshModules, onNavigate, notify }) 
   }).length;
   return <div className="space-y-4">
     <section className="overflow-hidden rounded-3xl bg-gradient-to-br from-slate-950 via-slate-900 to-indigo-950 p-6 text-white shadow-xl"><div className="flex flex-wrap items-start justify-between gap-5"><div><span className="rounded-full bg-indigo-400/15 px-2.5 py-1 text-[10px] font-bold uppercase tracking-widest text-indigo-200">Group {schema.group} · licence register</span><h2 className="mt-3 text-2xl font-black tracking-tight">{schema.name}</h2><p className="mt-1 text-sm text-slate-300">{schema.description || 'Manage client registrations in a secure, Excel-compatible workspace.'}</p></div><div className="flex flex-wrap gap-2"><input ref={inputRef} type="file" accept=".xlsx,.xls" onChange={importWorkbook} className="hidden"/><button onClick={() => inputRef.current?.click()} className="rounded-xl border border-white/20 bg-white/10 px-3 py-2 text-xs font-bold hover:bg-white/20">Import Excel</button><button onClick={exportWorkbook} className="rounded-xl border border-white/20 bg-white/10 px-3 py-2 text-xs font-bold hover:bg-white/20">Export Excel</button>{!schema.isSystemProtected && <button onClick={async () => { if (!window.confirm(`Delete ${schema.name}? Its records will be retained as archived data.`)) return; await api.archiveForm(schema.key); await onRefreshModules(); onNavigate('dashboard'); notify('Custom form removed from the menu', 'success'); }} className="rounded-xl border border-red-300/40 bg-red-500/10 px-3 py-2 text-xs font-bold text-red-200 hover:bg-red-500/20">Delete form</button>}<button onClick={() => setEditing({ values: {} })} className="rounded-xl bg-amber-400 px-3 py-2 text-xs font-bold text-slate-950 hover:bg-amber-300"><Plus className="mr-1 inline h-3.5 w-3.5"/>Add record</button></div></div><div className="mt-6 grid grid-cols-3 gap-3"><Metric label="Records" value={records.length}/><Metric label="Expiring" value={expiring} tone="amber"/><Metric label="Expired" value={expired} tone="red"/></div></section>
-    <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm"><div className="flex flex-col gap-3 border-b p-4 sm:flex-row"><div className="relative flex-1"><Search className="absolute left-3 top-2.5 h-4 w-4 text-slate-400"/><input value={query} onChange={event => setQuery(event.target.value)} onKeyDown={event => event.key === 'Enter' && load()} placeholder="Search firm or applicant, then press Enter" className="w-full rounded-xl border border-slate-300 py-2 pl-9 pr-3 text-xs outline-none focus:border-indigo-500"/></div><select value={status} onChange={event => setStatus(event.target.value)} className="rounded-xl border border-slate-300 px-3 py-2 text-xs"><option value="">All statuses</option><option value="ACTIVE">Active</option><option value="EXPIRING">Expiring</option><option value="EXPIRED">Expired</option></select></div><div className="overflow-x-auto"><table className="w-full text-left text-xs"><thead className="bg-slate-900 text-[10px] font-bold uppercase tracking-wide text-white"><tr>{schema.fields.map(field => <th key={field.fieldKey} className="whitespace-nowrap p-3">{field.label}</th>)}<th className="p-3">Urgency / Status</th><th className="sticky right-0 bg-slate-900 p-3">Actions</th></tr></thead><tbody className="divide-y divide-slate-100">{records.map(record => { const urgency = recordUrgency(record); return <tr key={record.recordId} className={`hover:bg-indigo-50/30 ${urgency.rowClass}`}>{schema.fields.map(field => { const credentialKey = `${record.recordId}:${field.fieldKey}`; const visibleValue = revealedCredentials[credentialKey]; return <td key={field.fieldKey} className="max-w-48 p-3 text-slate-700">{field.isSensitive ? <span className="flex items-center gap-1"><span className="max-w-28 truncate">{visibleValue ?? (record.values?.[field.excelColumnName] || '—')}</span>{record.values?.[field.excelColumnName] && <button type="button" title={visibleValue !== undefined ? 'Hide credential' : 'Show credential'} onClick={() => toggleCredential(record, field)} className="rounded p-1 text-indigo-700 hover:bg-indigo-100">{visibleValue !== undefined ? <EyeOff className="h-3.5 w-3.5"/> : <Eye className="h-3.5 w-3.5"/>}</button>}</span> : <span className="block truncate">{record.values?.[field.excelColumnName] || '—'}</span>}</td>; })}<td className="p-3 whitespace-nowrap">{urgency.category !== 'NONE' ? <span className={`inline-block px-2 py-0.5 text-[10px] rounded-full border ${urgency.bgBadge}`}>{urgency.label}</span> : <StatusBadge status={record.computedStatus}/>}</td><td className="sticky right-0 whitespace-nowrap bg-white p-3"><button onClick={() => setEditing(record)} className="mr-2 rounded-lg px-2 py-1 font-semibold text-indigo-700 hover:bg-indigo-50">Edit</button><button onClick={async () => { if (!window.confirm('Permanently delete this record? This cannot be undone.')) return; await api.deleteFormRecord(moduleKey, record.recordId); await load(); onRefreshModules(); notify('Record permanently deleted', 'success'); }} className="rounded-lg px-2 py-1 font-semibold text-red-600 hover:bg-red-50">Delete</button></td></tr>; })}{!records.length && <tr><td colSpan={schema.fields.length + 2} className="p-12 text-center text-slate-400">No records match this view. Add a record or import the matching Excel sheet.</td></tr>}</tbody></table></div></div>
+    <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm"><div className="flex flex-col gap-3 border-b p-4 sm:flex-row"><div className="relative flex-1"><Search className="absolute left-3 top-2.5 h-4 w-4 text-slate-400"/><input value={query} onChange={event => setQuery(event.target.value)} onKeyDown={event => event.key === 'Enter' && load()} placeholder="Search firm or applicant, then press Enter" className="w-full rounded-xl border border-slate-300 py-2 pl-9 pr-3 text-xs outline-none focus:border-indigo-500"/></div><select value={status} onChange={event => setStatus(event.target.value)} className="rounded-xl border border-slate-300 px-3 py-2 text-xs"><option value="">All statuses</option><option value="ACTIVE">Active</option><option value="EXPIRING">Expiring</option><option value="EXPIRED">Expired</option></select></div><div className="overflow-x-auto"><table className="w-full text-left text-xs"><thead className="bg-slate-900 text-[10px] font-bold uppercase tracking-wide text-white"><tr>{schema.fields.map(field => <th key={field.fieldKey} className="whitespace-nowrap p-3">{field.label}</th>)}<th className="p-3">Urgency / Status</th><th className="sticky right-0 bg-slate-900 p-3">Actions</th></tr></thead><tbody className="divide-y divide-slate-100">{[...records].sort((a, b) => recordUrgency(a).daysDiff - recordUrgency(b).daysDiff).map(record => { const urgency = recordUrgency(record); return <tr key={record.recordId} className={`hover:bg-indigo-50/30 ${urgency.rowClass}`}>{schema.fields.map(field => { const credentialKey = `${record.recordId}:${field.fieldKey}`; const visibleValue = revealedCredentials[credentialKey]; return <td key={field.fieldKey} className="max-w-48 p-3 text-slate-700">{field.isSensitive ? <span className="flex items-center gap-1"><span className="max-w-28 truncate">{visibleValue ?? (record.values?.[field.excelColumnName] || '—')}</span>{record.values?.[field.excelColumnName] && <button type="button" title={visibleValue !== undefined ? 'Hide credential' : 'Show credential'} onClick={() => toggleCredential(record, field)} className="rounded p-1 text-indigo-700 hover:bg-indigo-100">{visibleValue !== undefined ? <EyeOff className="h-3.5 w-3.5"/> : <Eye className="h-3.5 w-3.5"/>}</button>}</span> : <span className="block truncate">{record.values?.[field.excelColumnName] || '—'}</span>}</td>; })}<td className="p-3 whitespace-nowrap">{urgency.category !== 'NONE' ? <span className={`inline-block px-2 py-0.5 text-[10px] rounded-full border ${urgency.bgBadge}`}>{urgency.label}</span> : <StatusBadge status={record.computedStatus}/>}</td><td className="sticky right-0 whitespace-nowrap bg-white p-3"><button onClick={() => setEditing(record)} className="mr-2 rounded-lg px-2 py-1 font-semibold text-indigo-700 hover:bg-indigo-50">Edit</button><button onClick={async () => { if (!window.confirm('Permanently delete this record? This cannot be undone.')) return; await api.deleteFormRecord(moduleKey, record.recordId); await load(); onRefreshModules(); notify('Record permanently deleted', 'success'); }} className="rounded-lg px-2 py-1 font-semibold text-red-600 hover:bg-red-50">Delete</button></td></tr>; })}{!records.length && <tr><td colSpan={schema.fields.length + 2} className="p-12 text-center text-slate-400">No records match this view. Add a record or import the matching Excel sheet.</td></tr>}</tbody></table></div></div>
     {editing && <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-4 backdrop-blur-sm"><form onSubmit={save} className="max-h-[88vh] w-full max-w-4xl overflow-y-auto rounded-3xl bg-white shadow-2xl"><div className="sticky top-0 z-10 flex items-center justify-between border-b bg-white px-6 py-4"><div><h3 className="font-bold text-slate-900">{editing.recordId ? 'Edit' : 'New'} {schema.name} record</h3><p className="mt-0.5 text-[11px] text-slate-500">Sensitive credentials are encrypted before database storage.</p></div><button type="button" onClick={() => setEditing(null)} className="rounded-lg p-1 text-slate-500 hover:bg-slate-100"><X className="h-5 w-5"/></button></div><div className="grid grid-cols-1 gap-4 p-6 sm:grid-cols-2">{schema.fields.map(field => <div key={field.fieldKey} className={`text-xs font-bold text-slate-700 ${field.type === 'textarea' ? 'sm:col-span-2' : ''}`}><span>{field.label}{field.required && <span className="text-red-500"> *</span>}</span>{controlFor(field)}</div>)}</div><div className="sticky bottom-0 flex justify-end gap-2 border-t bg-white px-6 py-4"><button type="button" onClick={() => setEditing(null)} className="rounded-xl border border-slate-300 px-4 py-2 text-xs font-semibold">Cancel</button><button className="rounded-xl bg-slate-900 px-4 py-2 text-xs font-bold text-white">Save record</button></div></form></div>}
   </div>;
 }
