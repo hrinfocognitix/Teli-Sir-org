@@ -1173,29 +1173,47 @@ export default function App() {
           {activeTab === 'fssai' && (() => {
             const registerFssai = allLicenceRecords.filter(r => r.moduleKey === 'fssai');
             const totalFssaiCount = fssaiRecords.length + registerFssai.length;
+            const directExpiring = fssaiRecords.filter(r => {
+              const s = calculateDueStatus(r.validUpto || r.renewalDate, 'Pending');
+              return s.daysDiff >= 0 && s.daysDiff <= 30;
+            }).length;
+            const directExpired = fssaiRecords.filter(r => {
+              const s = calculateDueStatus(r.validUpto || r.renewalDate, 'Pending');
+              return s.daysDiff < 0;
+            }).length;
+            const fssaiExpiring = directExpiring + registerFssai.filter(r => r.computedStatus === 'EXPIRING').length;
+            const fssaiExpired = directExpired + registerFssai.filter(r => r.computedStatus === 'EXPIRED').length;
             return (
             <div className="space-y-4">
-              <div className="flex items-center justify-between">
-                <div>
-                  <h2 className="text-base font-bold text-slate-800">FSSAI License Certificates Issued List</h2>
-                  <p className="text-xs text-slate-500">Manage firm FSSAI registrations, renewal tracking, login credentials, and location details.</p>
+              <section className="overflow-hidden rounded-3xl bg-gradient-to-br from-slate-950 via-slate-900 to-indigo-950 p-6 text-white shadow-xl">
+                <div className="flex flex-wrap items-start justify-between gap-5">
+                  <div>
+                    <span className="rounded-full bg-indigo-400/15 px-2.5 py-1 text-[10px] font-bold uppercase tracking-widest text-indigo-200">Group A · licence register</span>
+                    <h2 className="mt-3 text-2xl font-black tracking-tight">FSSAI License Certificates Issued List</h2>
+                    <p className="mt-1 text-sm text-slate-300">Manage firm FSSAI registrations, renewal tracking, login credentials, and location details.</p>
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    <button
+                      onClick={() => setActiveTab('module:fssai')}
+                      className="rounded-xl border border-white/20 bg-white/10 px-3 py-2 text-xs font-bold hover:bg-white/20"
+                    >
+                      Open Register Table
+                    </button>
+                    <button
+                      onClick={() => { setEditingFssai(null); setIsFssaiModalOpen(true); }}
+                      className="rounded-xl bg-amber-400 px-3 py-2 text-xs font-bold text-slate-950 hover:bg-amber-300"
+                    >
+                      <Plus className="mr-1 inline h-3.5 w-3.5" />
+                      Add FSSAI Record
+                    </button>
+                  </div>
                 </div>
-                <div className="flex flex-wrap items-center gap-2">
-                  <button
-                    onClick={() => setActiveTab('module:fssai')}
-                    className="border border-slate-300 bg-white text-slate-700 hover:bg-slate-50 text-xs px-3.5 py-2 rounded-xl font-semibold shadow-sm"
-                  >
-                    Open Register Table
-                  </button>
-                  <button
-                    onClick={() => { setEditingFssai(null); setIsFssaiModalOpen(true); }}
-                    className="bg-slate-900 text-white text-xs px-3.5 py-2 rounded-xl font-semibold flex items-center gap-1.5 shadow-sm"
-                  >
-                    <Plus className="w-3.5 h-3.5 text-amber-400" />
-                    <span>Add FSSAI Record</span>
-                  </button>
+                <div className="mt-6 grid grid-cols-3 gap-3">
+                  <Metric label="Records" value={totalFssaiCount} />
+                  <Metric label="Expiring" value={fssaiExpiring} tone="amber" />
+                  <Metric label="Expired" value={fssaiExpired} tone="red" />
                 </div>
-              </div>
+              </section>
 
               <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
                 <div className="px-4 py-3 border-b border-slate-200 bg-slate-50 flex items-center justify-between">
@@ -1705,7 +1723,45 @@ function DynamicModuleView({ moduleKey, onRefreshModules, onNavigate, notify }) 
   useEffect(() => { const timer = setTimeout(() => { load().catch(() => {}); }, 0); return () => clearTimeout(timer); }, [load]);
   const save = async (event) => { event.preventDefault(); const values = Object.fromEntries(new FormData(event.currentTarget)); schema.fields.filter(field => field.type === 'checkbox').forEach(field => { values[field.excelColumnName] = event.currentTarget.elements[field.excelColumnName]?.checked || false; }); schema.fields.filter(field => field.type === 'date' && /^\d{4}-\d{2}-\d{2}$/.test(String(values[field.excelColumnName] || ''))).forEach(field => { const [year, month, day] = values[field.excelColumnName].split('-'); values[field.excelColumnName] = `${day}/${month}/${year}`; }); const invalidPhone = schema.fields.find(field => field.type === 'phone' && values[field.excelColumnName] && !/^\d{10}$/.test(String(values[field.excelColumnName]).replace(/[\s-]/g, ''))); const invalidDate = schema.fields.find(field => field.type === 'date' && values[field.excelColumnName] && !/^\d{2}\/\d{2}\/\d{4}$/.test(String(values[field.excelColumnName]).trim())); if (invalidPhone) return notify(`${invalidPhone.label} must be exactly 10 digits.`, 'error'); if (invalidDate) return notify(`${invalidDate.label} must use DD/MM/YYYY format.`, 'error'); try { await api.saveFormRecord(moduleKey, { ...(editing || {}), values }); setEditing(null); await load(); onRefreshModules(); notify('Licence record saved securely', 'success'); } catch (error) { notify(error.message, 'error'); } };
   const importWorkbook = async event => { const file = event.target.files?.[0]; if (!file || !schema) return; const workbook = XLSX.read(await file.arrayBuffer(), { type: 'array' }); const sheet = workbook.Sheets[schema.name]; if (!sheet) return notify(`Sheet “${schema.name}” was not found.`, 'error'); const rows = XLSX.utils.sheet_to_json(sheet, { defval: '' }); const expected = schema.fields.map(field => field.excelColumnName); const missing = expected.filter(column => !Object.keys(rows[0] || {}).includes(column)); if (missing.length) return notify(`Import stopped: missing ${missing.join(', ')}`, 'error'); const result = await api.importFormRows(moduleKey, rows); notify(`${result.results.filter(item => item.status === 'imported').length} rows imported; ${result.results.filter(item => item.status === 'duplicate').length} duplicates skipped.`, 'success'); await load(); onRefreshModules(); event.target.value = ''; };
-  const exportWorkbook = () => { const headers = schema.fields.map(field => field.excelColumnName); const output = records.map(record => Object.fromEntries(schema.fields.map(field => [field.excelColumnName, record.values?.[field.excelColumnName] || '']))); const sheet = XLSX.utils.json_to_sheet(output, { header: headers }); styleExcelHeaders(sheet, headers, output); const workbook = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(workbook, sheet, schema.name.slice(0, 31)); XLSX.writeFile(workbook, `${schema.name} register.xlsx`); };
+  const exportWorkbook = async () => {
+    const headers = schema.fields.map(field => field.excelColumnName);
+    const sensitiveFields = schema.fields.filter(field => field.isSensitive);
+    const resolvedMap = { ...revealedCredentials };
+
+    if (sensitiveFields.length && records.length) {
+      await Promise.all(
+        records.flatMap(record =>
+          sensitiveFields.map(async field => {
+            const rawVal = record.values?.[field.excelColumnName];
+            const credentialKey = `${record.recordId}:${field.fieldKey}`;
+            if (!rawVal || resolvedMap[credentialKey] !== undefined) return;
+            try {
+              resolvedMap[credentialKey] = await api.revealFormCredential(moduleKey, record.recordId, field.fieldKey);
+            } catch {
+              // Keep masked/existing value if reveal fails for a record.
+            }
+          })
+        )
+      );
+    }
+
+    const output = records.map(record =>
+      Object.fromEntries(
+        schema.fields.map(field => {
+          const credentialKey = `${record.recordId}:${field.fieldKey}`;
+          const value = field.isSensitive && resolvedMap[credentialKey] !== undefined
+            ? resolvedMap[credentialKey]
+            : (record.values?.[field.excelColumnName] || '');
+          return [field.excelColumnName, value];
+        })
+      )
+    );
+    const sheet = XLSX.utils.json_to_sheet(output, { header: headers });
+    styleExcelHeaders(sheet, headers, output);
+    const workbook = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(workbook, sheet, schema.name.slice(0, 31));
+    XLSX.writeFile(workbook, `${schema.name} register.xlsx`);
+  };
   const controlFor = field => {
     const common = { name: field.excelColumnName, required: field.required, defaultValue: field.isSensitive && editing.recordId ? '' : editing.values?.[field.excelColumnName] || '', autoComplete: field.isSensitive ? 'new-password' : undefined, className: 'mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-sm font-normal outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-100' };
     if (field.type === 'textarea') return <textarea {...common} placeholder={field.placeholder || ''} rows="3" />;
