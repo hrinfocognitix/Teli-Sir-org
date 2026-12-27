@@ -80,21 +80,109 @@ function buildExcelSheet(sheetTitle, headers, rows = []) {
   return sheet;
 }
 
+function parseDateValue(dateStr) {
+  if (!dateStr) return null;
+  if (dateStr instanceof Date) return Number.isNaN(dateStr.getTime()) ? null : dateStr;
+  const text = String(dateStr).trim();
+  if (!text) return null;
+  const ddmmyyyy = text.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);
+  if (ddmmyyyy) {
+    const parsed = new Date(Number(ddmmyyyy[3]), Number(ddmmyyyy[2]) - 1, Number(ddmmyyyy[1]));
+    return Number.isNaN(parsed.getTime()) ? null : parsed;
+  }
+  const yyyymmdd = text.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (yyyymmdd) {
+    const parsed = new Date(Number(yyyymmdd[1]), Number(yyyymmdd[2]) - 1, Number(yyyymmdd[3]));
+    return Number.isNaN(parsed.getTime()) ? null : parsed;
+  }
+  const fallback = new Date(text);
+  return Number.isNaN(fallback.getTime()) ? null : fallback;
+}
+
+function formatToDDMMYYYY(value) {
+  if (!value) return '';
+  const text = String(value).trim();
+  if (/^\d{2}\/\d{2}\/\d{4}$/.test(text)) return text;
+  const ymd = text.match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (ymd) return `${ymd[3]}/${ymd[2]}/${ymd[1]}`;
+  return text;
+}
+
+function formatToYYYYMMDD(value) {
+  if (!value) return '';
+  const dmy = String(value).trim().match(/^(\d{2})\/(\d{2})\/(\d{4})$/);
+  if (dmy) return `${dmy[3]}-${dmy[2]}-${dmy[1]}`;
+  const ymd = String(value).trim().match(/^(\d{4})-(\d{2})-(\d{2})/);
+  return ymd ? `${ymd[1]}-${ymd[2]}-${ymd[3]}` : '';
+}
+
+function DateInputDDMMYYYY({ name, value, defaultValue = '', onChange, required = false, className = '' }) {
+  const [internal, setInternal] = useState(() => formatToDDMMYYYY(value ?? defaultValue));
+  const currentVal = value !== undefined ? formatToDDMMYYYY(value) : internal;
+
+  const handleTextChange = (e) => {
+    const next = e.target.value;
+    if (value === undefined) setInternal(next);
+    if (onChange) onChange(next);
+  };
+
+  const handlePickerChange = (e) => {
+    const formatted = formatToDDMMYYYY(e.target.value);
+    if (value === undefined) setInternal(formatted);
+    if (onChange) onChange(formatted);
+  };
+
+  return (
+    <div className="relative flex items-center">
+      <input
+        type="text"
+        name={name}
+        required={required}
+        value={currentVal}
+        onChange={handleTextChange}
+        placeholder="DD/MM/YYYY"
+        maxLength={10}
+        pattern="\d{2}/\d{2}/\d{4}"
+        title="Enter or select date in DD/MM/YYYY format"
+        className={`${className} pr-10`}
+      />
+      <input
+        type="date"
+        tabIndex={-1}
+        aria-label="Pick date"
+        value={formatToYYYYMMDD(currentVal)}
+        onChange={handlePickerChange}
+        className="absolute right-2 h-7 w-7 cursor-pointer opacity-70 hover:opacity-100"
+      />
+    </div>
+  );
+}
+
 // --- COLOR MATRIX & URGENCY LOGIC ---
 function calculateDueStatus(dueDateStr, paymentStatus) {
   if (paymentStatus === 'Paid') {
     return {
       category: 'PAID',
-      daysDiff: 999,
-      label: 'Paid / Settled',
+      daysDiff: 9999,
+      label: '🟢 Settled / Paid',
       bgBadge: 'bg-emerald-100 text-emerald-800 border-emerald-300',
       rowClass: 'bg-emerald-50/20'
     };
   }
 
+  const due = parseDateValue(dueDateStr);
+  if (!due) {
+    return {
+      category: 'NONE',
+      daysDiff: 9999,
+      label: 'No Due Date',
+      bgBadge: 'bg-slate-100 text-slate-600 border-slate-200',
+      rowClass: ''
+    };
+  }
+
   const today = new Date();
   today.setHours(0, 0, 0, 0);
-  const due = new Date(dueDateStr);
   due.setHours(0, 0, 0, 0);
 
   const daysDiff = Math.ceil((due.getTime() - today.getTime()) / (1000 * 3600 * 24));
@@ -111,7 +199,7 @@ function calculateDueStatus(dueDateStr, paymentStatus) {
     return {
       category: 'EXTREMELY_URGENT',
       daysDiff,
-      label: daysDiff === 0 ? '🟠 Due Today' : `🟠 2 Days Left`,
+      label: daysDiff === 0 ? '🟠 2 Days (Today)' : `🟠 2 Days (${daysDiff}d)`,
       bgBadge: 'bg-orange-100 text-orange-800 border-orange-300 font-bold',
       rowClass: 'bg-orange-50/60 border-l-4 border-l-orange-500'
     };
@@ -119,7 +207,7 @@ function calculateDueStatus(dueDateStr, paymentStatus) {
     return {
       category: 'URGENT',
       daysDiff,
-      label: `🟡 1 Week Left (${daysDiff}d)`,
+      label: `🟡 1 Week (${daysDiff}d)`,
       bgBadge: 'bg-amber-100 text-amber-800 border-amber-300 font-semibold',
       rowClass: 'bg-amber-50/30 border-l-2 border-l-amber-400'
     };
@@ -127,7 +215,7 @@ function calculateDueStatus(dueDateStr, paymentStatus) {
     return {
       category: 'WARNING',
       daysDiff,
-      label: `🟡 15 Days Left (${daysDiff}d)`,
+      label: `🟡 15 Days (${daysDiff}d)`,
       bgBadge: 'bg-yellow-100 text-yellow-800 border-yellow-300',
       rowClass: 'bg-yellow-50/20'
     };
@@ -135,7 +223,7 @@ function calculateDueStatus(dueDateStr, paymentStatus) {
     return {
       category: 'EARLY',
       daysDiff,
-      label: `🔵 1 Month Notice (${daysDiff}d)`,
+      label: `🔵 1 Month (${daysDiff}d)`,
       bgBadge: 'bg-blue-100 text-blue-800 border-blue-300',
       rowClass: 'bg-blue-50/10'
     };
@@ -457,20 +545,76 @@ export default function App() {
   };
 
   // --- MEMOIZED CALCULATIONS ---
+  const dashboardItems = useMemo(() => {
+    const getRecordDate = (values = {}) =>
+      Object.entries(values).find(([k]) => /VALID DATE|VALIDITY|BG EXPIRY/i.test(k))?.[1] ||
+      Object.entries(values).find(([k]) => /RENEWAL|ISSUE DATE|DATE/i.test(k))?.[1] ||
+      '';
+
+    return [
+      ...clients.map(c => ({
+        id: `client-${c.id}`,
+        sourceType: 'client',
+        raw: c,
+        name: c.firmName || c.name || c.applicantName || '—',
+        applicant: c.applicantName || c.name || '—',
+        pangst: c.pangst || c.gstNo || c.panNo || 'N/A',
+        phone: c.mobileNo || c.phone || '—',
+        email: c.emailId || c.email || '',
+        service: c.service || c.serviceType || 'Client Directory',
+        dueDate: formatToDDMMYYYY(c.dueDate || c.validUptoDate || c.renewalDate || ''),
+        amount: Number(c.amount) || 0,
+        paymentStatus: c.paymentStatus || 'Pending'
+      })),
+      ...fssaiRecords.map(r => ({
+        id: `fssai-${r.id}`,
+        sourceType: 'fssai',
+        moduleKey: 'fssai',
+        name: r.firmName || '—',
+        applicant: r.applicantName || r.licenseNoUserId || 'FSSAI Certificate',
+        pangst: r.registrationType || 'FSSAI',
+        phone: r.mobNo || '—',
+        email: r.emailId || '',
+        service: 'Group A · FSSAI CERTIFICATES',
+        dueDate: formatToDDMMYYYY(r.validDate || r.validUpto || r.renewalDate || ''),
+        amount: 0,
+        paymentStatus: 'Pending'
+      })),
+      ...allLicenceRecords.map(r => {
+        const v = r.values || {};
+        return {
+          id: `record-${r.recordId}`,
+          sourceType: 'module',
+          moduleKey: r.moduleKey,
+          name: v['FIRM NAME'] || v['APPLICANT NAME'] || Object.values(v).find(Boolean) || '—',
+          applicant: v['APPLICANT NAME'] || '—',
+          pangst: v['GST NUMBER'] || v['UDYAM NO.'] || v['BG NO.'] || v['REGISTRATION TYPE'] || `Group ${r.group}`,
+          phone: v['MOBILE NO.'] || '—',
+          email: v['EMAIL ID'] || '',
+          service: `Group ${r.group} · ${r.moduleName}`,
+          dueDate: formatToDDMMYYYY(getRecordDate(v)),
+          amount: Number(v['AMOUNT'] || v['BG AMOUNT'] || 0) || 0,
+          paymentStatus: 'Pending'
+        };
+      })
+    ];
+  }, [clients, fssaiRecords, allLicenceRecords]);
+
   const stats = useMemo(() => {
-    let total = clients.length;
+    let total = dashboardItems.length;
     let overdue = 0;
     let urgent = 0;
     let dueSoon = 0;
     let pendingAmt = 0;
     let pendingCount = 0;
 
-    clients.forEach(c => {
-      const status = calculateDueStatus(c.dueDate, c.paymentStatus);
-      if (c.paymentStatus !== 'Paid') {
-        pendingAmt += Number(c.amount) || 0;
-        pendingCount++;
-
+    dashboardItems.forEach(item => {
+      const status = calculateDueStatus(item.dueDate, item.paymentStatus);
+      if (item.paymentStatus !== 'Paid') {
+        if (item.sourceType === 'client') {
+          pendingAmt += Number(item.amount) || 0;
+          if (item.amount > 0) pendingCount++;
+        }
         if (status.category === 'OVERDUE') overdue++;
         else if (status.category === 'EXTREMELY_URGENT' || status.category === 'URGENT') urgent++;
         else if (status.category === 'WARNING' || status.category === 'EARLY') dueSoon++;
@@ -478,26 +622,32 @@ export default function App() {
     });
 
     return { total, overdue, urgent, dueSoon, pendingAmt, pendingCount };
-  }, [clients]);
+  }, [dashboardItems]);
 
   const filteredClients = useMemo(() => {
     const query = searchQuery.trim().toLowerCase();
-    return clients.filter(c => {
-      const searchableValues = [c.name, c.applicantName, c.firmName, c.pangst, c.panNo, c.gstNo, c.phone, c.mobileNo, c.emailId, c.address];
+    return dashboardItems.filter(item => {
+      const searchableValues = [item.name, item.applicant, item.pangst, item.phone, item.email, item.service];
       const matchesSearch = !query || searchableValues.some(value => String(value || '').toLowerCase().includes(query));
 
       if (!matchesSearch) return false;
-      if (serviceFilter !== 'ALL' && c.service !== serviceFilter) return false;
+      if (serviceFilter !== 'ALL' && item.service !== serviceFilter) return false;
 
-      const status = calculateDueStatus(c.dueDate, c.paymentStatus);
+      const status = calculateDueStatus(item.dueDate, item.paymentStatus);
       if (urgencyFilter === 'OVERDUE' && status.category !== 'OVERDUE') return false;
+      if (urgencyFilter === 'EXTREMELY_URGENT' && status.category !== 'EXTREMELY_URGENT') return false;
       if (urgencyFilter === 'URGENT' && !['OVERDUE', 'EXTREMELY_URGENT', 'URGENT'].includes(status.category)) return false;
       if (urgencyFilter === 'WARNING' && !['WARNING', 'EARLY'].includes(status.category)) return false;
-      if (urgencyFilter === 'PAID' && c.paymentStatus !== 'Paid') return false;
+      if (urgencyFilter === 'EARLY' && status.category !== 'EARLY') return false;
+      if (urgencyFilter === 'PAID' && item.paymentStatus !== 'Paid') return false;
 
       return true;
-    }).sort((a, b) => new Date(a.dueDate) - new Date(b.dueDate));
-  }, [clients, searchQuery, serviceFilter, urgencyFilter]);
+    }).sort((a, b) => {
+      const sa = calculateDueStatus(a.dueDate, a.paymentStatus);
+      const sb = calculateDueStatus(b.dueDate, b.paymentStatus);
+      return sa.daysDiff - sb.daysDiff;
+    });
+  }, [dashboardItems, searchQuery, serviceFilter, urgencyFilter]);
 
   const pageTitle = {
     dashboard: 'Dashboard overview',
@@ -906,13 +1056,10 @@ export default function App() {
                       onChange={(e) => setServiceFilter(e.target.value)}
                       className="bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-xs focus:ring-2 focus:ring-amber-500 focus:outline-none"
                     >
-                      <option value="ALL">All Services</option>
-                      <option value="Income Tax Return (ITR)">Income Tax Return (ITR)</option>
-                      <option value="GST Return Filing">GST Return Filing</option>
-                      <option value="Tax Audit Report">Tax Audit Report</option>
-                      <option value="TDS Quarterly Return">TDS Quarterly Return</option>
-                      <option value="ROC Annual Return">ROC Annual Return</option>
-                      <option value="Advance Tax Payment">Advance Tax Payment</option>
+                      <option value="ALL">All Registers &amp; Services</option>
+                      {Array.from(new Set(dashboardItems.map(item => item.service))).sort().map(srv => (
+                        <option key={srv} value={srv}>{srv}</option>
+                      ))}
                     </select>
 
                     <select
@@ -921,10 +1068,12 @@ export default function App() {
                       className="bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-xs focus:ring-2 focus:ring-amber-500 focus:outline-none"
                     >
                       <option value="ALL">All Urgency</option>
-                      <option value="OVERDUE">Overdue Only</option>
-                      <option value="URGENT">Urgent (≤7d)</option>
-                      <option value="WARNING">Warning (15d - 30d)</option>
-                      <option value="PAID">Paid / Clear</option>
+                      <option value="OVERDUE">🔴 Overdue (&lt;0d)</option>
+                      <option value="EXTREMELY_URGENT">🟠 2 Days</option>
+                      <option value="URGENT">🟡 Urgent &amp; Overdue (≤7d)</option>
+                      <option value="WARNING">🟡 Expiring (15d - 30d)</option>
+                      <option value="EARLY">🔵 1 Month</option>
+                      <option value="PAID">🟢 Settled / Paid</option>
                     </select>
                   </div>
                 </div>
@@ -951,71 +1100,79 @@ export default function App() {
                 ) : (
                   <>
                     <div className="flex items-center justify-between border-b border-slate-100 bg-slate-50 px-4 py-2 text-[11px] text-slate-600">
-                      <span><strong className="text-slate-900">{filteredClients.length}</strong> of {clients.length} client records shown</span>
+                      <span><strong className="text-slate-900">{filteredClients.length}</strong> of {dashboardItems.length} total records shown</span>
                     </div>
                     <div className="overflow-x-auto">
                       <table className="w-full text-left border-collapse">
                         <thead>
                           <tr className="bg-slate-50 border-b border-slate-200 text-slate-500 text-[11px] font-bold uppercase tracking-wider">
-                            <th className="py-3 px-4">Client Name &amp; Registration</th>
-                            <th className="py-3 px-4">Service Category</th>
-                            <th className="py-3 px-4">Due Date &amp; Urgency</th>
-                            <th className="py-3 px-4">Fee Amount</th>
+                            <th className="py-3 px-4">Client / Firm &amp; Contact</th>
+                            <th className="py-3 px-4">Register / Service</th>
+                            <th className="py-3 px-4">Valid / Due Date &amp; Urgency</th>
                             <th className="py-3 px-4 text-center">WhatsApp Alert</th>
                             <th className="py-3 px-4 text-right">Actions</th>
                           </tr>
                         </thead>
                         <tbody className="divide-y divide-slate-100 text-xs">
-                          {filteredClients.map(c => {
-                            const status = calculateDueStatus(c.dueDate, c.paymentStatus);
+                          {filteredClients.map(item => {
+                            const status = calculateDueStatus(item.dueDate, item.paymentStatus);
                             return (
-                              <tr key={c.id} className={`hover:bg-slate-50 transition ${status.rowClass}`}>
+                              <tr key={item.id} className={`hover:bg-slate-50 transition ${status.rowClass}`}>
                                 <td className="py-3 px-4">
-                                  <div className="font-bold text-slate-900">{c.name}</div>
+                                  <div className="font-bold text-slate-900">{item.name}</div>
                                   <div className="text-[10px] text-slate-500 flex items-center gap-2 mt-0.5">
-                                    <span>PAN/GST: {c.pangst || 'N/A'}</span>
+                                    <span>{item.applicant}</span>
                                     <span>•</span>
-                                    <span>{c.phone}</span>
+                                    <span>{item.phone}</span>
                                   </div>
                                 </td>
                                 <td className="py-3 px-4">
                                   <span className="px-2.5 py-1 bg-slate-100 text-slate-700 font-semibold rounded-lg text-[11px] border border-slate-200">
-                                    {c.service}
+                                    {item.service}
                                   </span>
                                 </td>
                                 <td className="py-3 px-4">
-                                  <div className="font-semibold text-slate-800">{c.dueDate}</div>
+                                  <div className="font-semibold text-slate-800">{item.dueDate || '—'}</div>
                                   <span className={`inline-block mt-0.5 px-2 py-0.5 text-[10px] rounded-full border ${status.bgBadge}`}>
                                     {status.label}
                                   </span>
                                 </td>
-                                <td className="py-3 px-4">
-                                  <div className="font-bold text-slate-900">₹{(c.amount || 0).toLocaleString('en-IN')}</div>
-                                  <span className={`text-[10px] font-bold ${c.paymentStatus === 'Paid' ? 'text-emerald-600' : c.paymentStatus === 'Partial' ? 'text-amber-600' : 'text-red-600'}`}>
-                                    {c.paymentStatus}
-                                  </span>
-                                </td>
                                 <td className="py-3 px-4 text-center">
-                                  <button
-                                    onClick={() => sendWhatsAppReminder(c)}
-                                    className="bg-emerald-600 hover:bg-emerald-500 text-white px-2.5 py-1.5 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 shadow-sm transition"
-                                  >
-                                    <MessageSquare className="w-3.5 h-3.5" />
-                                    <span>Send Alert</span>
-                                  </button>
+                                  {item.sourceType === 'client' ? (
+                                    <button
+                                      onClick={() => sendWhatsAppReminder(item.raw)}
+                                      className="bg-emerald-600 hover:bg-emerald-500 text-white px-2.5 py-1.5 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 shadow-sm transition"
+                                    >
+                                      <MessageSquare className="w-3.5 h-3.5" />
+                                      <span>Send Alert</span>
+                                    </button>
+                                  ) : (
+                                    <span className="text-[11px] text-slate-400">—</span>
+                                  )}
                                 </td>
                                 <td className="py-3 px-4 text-right space-x-1">
-                                  <button onClick={() => { setEditingClient(c); setIsModalOpen(true); }} className="p-1.5 text-slate-500 hover:text-slate-900 hover:bg-slate-200 rounded-lg">
-                                    <Edit className="w-3.5 h-3.5" />
-                                  </button>
-                                  <button onClick={() => handleDeleteClient(c.id)} className="p-1.5 text-slate-500 hover:text-red-600 hover:bg-slate-200 rounded-lg">
-                                    <Trash2 className="w-3.5 h-3.5" />
-                                  </button>
+                                  {item.sourceType === 'client' ? (
+                                    <>
+                                      <button onClick={() => { setEditingClient(item.raw); setIsModalOpen(true); }} className="p-1.5 text-slate-500 hover:text-slate-900 hover:bg-slate-200 rounded-lg">
+                                        <Edit className="w-3.5 h-3.5" />
+                                      </button>
+                                      <button onClick={() => handleDeleteClient(item.raw.id)} className="p-1.5 text-slate-500 hover:text-red-600 hover:bg-slate-200 rounded-lg">
+                                        <Trash2 className="w-3.5 h-3.5" />
+                                      </button>
+                                    </>
+                                  ) : (
+                                    <button
+                                      onClick={() => setActiveTab(item.moduleKey === 'fssai' ? 'fssai' : `module:${item.moduleKey}`)}
+                                      className="px-2.5 py-1 text-[11px] font-semibold text-indigo-700 bg-indigo-50 hover:bg-indigo-100 rounded-lg border border-indigo-200"
+                                    >
+                                      Open
+                                    </button>
+                                  )}
                                 </td>
                               </tr>
                             );
                           })}
-                          {!filteredClients.length && <tr><td colSpan="6" className="px-4 py-10 text-center text-sm text-slate-500">No client records found.</td></tr>}
+                          {!filteredClients.length && <tr><td colSpan="5" className="px-4 py-10 text-center text-sm text-slate-500">No records found.</td></tr>}
                         </tbody>
                       </table>
                     </div>
@@ -1249,50 +1406,56 @@ export default function App() {
                 <div className="overflow-x-auto">
                   <table className="w-full text-left border-collapse text-xs">
                     <thead>
-                      <tr className="border-b border-slate-200 text-slate-500 text-[11px] font-bold uppercase tracking-wider bg-white">
-                        <th className="py-3 px-4">Firm Name &amp; Location</th>
-                        <th className="py-3 px-4">Applicant / License ID</th>
-                        <th className="py-3 px-4">Password</th>
-                        <th className="py-3 px-4">Mobile &amp; Email</th>
-                        <th className="py-3 px-4">Issue / Valid / Renewal</th>
-                        <th className="py-3 px-4 text-right">Actions</th>
+                      <tr className="border-b border-slate-200 text-slate-500 text-[11px] font-bold uppercase tracking-wider bg-white whitespace-nowrap">
+                        <th className="py-3 px-4">FIRM NAME</th>
+                        <th className="py-3 px-4">APPLICANT NAME</th>
+                        <th className="py-3 px-4">ADDRESS</th>
+                        <th className="py-3 px-4">ACTIVITY</th>
+                        <th className="py-3 px-4">EMAIL ID</th>
+                        <th className="py-3 px-4">MOBILE NO.</th>
+                        <th className="py-3 px-4">USER ID</th>
+                        <th className="py-3 px-4">PASSWORD</th>
+                        <th className="py-3 px-4">ISSUE DATE</th>
+                        <th className="py-3 px-4">VALID DATE</th>
+                        <th className="py-3 px-4">REGISTRATION TYPE</th>
+                        <th className="py-3 px-4">URGENCY</th>
+                        <th className="py-3 px-4 text-right">ACTIONS</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100">
                       {fssaiRecords.map(record => {
                         const isVisible = showPasswordsMap[record.id];
+                        const validDate = formatToDDMMYYYY(record.validDate || record.validUpto || record.renewalDate || '');
+                        const issueDate = formatToDDMMYYYY(record.issueDate || '');
+                        const status = calculateDueStatus(validDate, 'Pending');
                         return (
-                          <tr key={`fssai-${record.id}`} className="hover:bg-slate-50 transition">
-                            <td className="py-3 px-4">
-                              <div className="font-bold text-slate-900">{record.firmName}</div>
-                              {record.address && <div className="text-[11px] text-slate-500">{record.address}</div>}
-                              {(record.village || record.taluka || record.district) && (
-                                <div className="text-[11px] text-amber-600 font-semibold mt-0.5">
-                                  {[record.village, record.taluka, record.district].filter(Boolean).join(', ')}
-                                </div>
-                              )}
-                            </td>
-                            <td className="py-3 px-4 font-mono">
-                              <div className="font-semibold text-slate-900">{record.licenseNoUserId || 'N/A'}</div>
-                              {record.oldFssaiUserId && <div className="text-[11px] text-slate-500">Old: {record.oldFssaiUserId}</div>}
-                            </td>
+                          <tr key={`fssai-${record.id}`} className={`hover:bg-slate-50 transition ${status.rowClass}`}>
+                            <td className="py-3 px-4 font-bold text-slate-900">{record.firmName || '—'}</td>
+                            <td className="py-3 px-4 text-slate-700">{record.applicantName || '—'}</td>
+                            <td className="py-3 px-4 text-slate-600 max-w-48 truncate">{record.address || '—'}</td>
+                            <td className="py-3 px-4 text-slate-600">{record.activity || '—'}</td>
+                            <td className="py-3 px-4 text-slate-600">{record.emailId || '—'}</td>
+                            <td className="py-3 px-4 font-semibold text-slate-800">{record.mobNo || '—'}</td>
+                            <td className="py-3 px-4 font-mono text-slate-900">{record.userId || record.licenseNoUserId || '—'}</td>
                             <td className="py-3 px-4 font-mono">
                               <div className="flex items-center gap-1.5">
-                                <span className="text-slate-800">{isVisible ? (record.password || 'N/A') : '••••••••'}</span>
+                                <span className="text-slate-800">{isVisible ? (record.password || '—') : '••••••••'}</span>
                                 <button onClick={() => toggleFssaiPassword(record.id)} className="text-slate-400 hover:text-slate-600">
                                   {isVisible ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
                                 </button>
                               </div>
                             </td>
+                            <td className="py-3 px-4 text-slate-700 whitespace-nowrap">{issueDate || '—'}</td>
+                            <td className="py-3 px-4 font-semibold text-slate-800 whitespace-nowrap">{validDate || '—'}</td>
                             <td className="py-3 px-4">
-                              <div className="font-semibold text-slate-800">{record.mobNo || 'N/A'}</div>
-                              {record.emailId && <div className="text-[11px] text-slate-500">{record.emailId}</div>}
-                              {record.emailPassword && isVisible && <div className="text-[10px] font-mono text-slate-400">PW: {record.emailPassword}</div>}
+                              <span className="px-2 py-0.5 rounded-lg bg-slate-100 border border-slate-200 text-[11px] font-semibold text-slate-700">
+                                {record.registrationType || '—'}
+                              </span>
                             </td>
-                            <td className="py-3 px-4 text-[11px] space-y-0.5">
-                              <div><span className="text-slate-400">Issue:</span> <span className="font-semibold text-slate-700">{record.issueDate || 'N/A'}</span></div>
-                              <div><span className="text-slate-400">Valid:</span> <span className="font-semibold text-amber-600">{record.validUpto || 'N/A'}</span></div>
-                              <div><span className="text-slate-400">Renewal:</span> <span className="font-semibold text-red-600">{record.renewalDate || 'N/A'}</span></div>
+                            <td className="py-3 px-4 whitespace-nowrap">
+                              <span className={`inline-block px-2 py-0.5 text-[10px] rounded-full border ${status.bgBadge}`}>
+                                {status.label}
+                              </span>
                             </td>
                             <td className="py-3 px-4 text-right whitespace-nowrap space-x-1">
                               <button
@@ -1315,25 +1478,30 @@ export default function App() {
                       })}
                       {registerFssai.map(r => {
                         const v = r.values || {};
+                        const validDate = formatToDDMMYYYY(v['VALID DATE'] || '');
+                        const issueDate = formatToDDMMYYYY(v['ISSUE DATE'] || '');
+                        const status = calculateDueStatus(validDate, 'Pending');
                         return (
-                          <tr key={`reg-${r.recordId}`} className="hover:bg-slate-50 transition">
-                            <td className="py-3 px-4">
-                              <div className="font-bold text-slate-900">{v['FIRM NAME'] || '—'}</div>
-                              {v['ADDRESS'] && <div className="text-[11px] text-slate-500">{v['ADDRESS']}</div>}
-                            </td>
-                            <td className="py-3 px-4">
-                              <div className="font-semibold text-slate-900">{v['APPLICANT NAME'] || '—'}</div>
-                              {v['REGISTRATION TYPE'] && <div className="text-[11px] text-slate-500">{v['REGISTRATION TYPE']}</div>}
-                            </td>
+                          <tr key={`reg-${r.recordId}`} className={`hover:bg-slate-50 transition ${status.rowClass}`}>
+                            <td className="py-3 px-4 font-bold text-slate-900">{v['FIRM NAME'] || '—'}</td>
+                            <td className="py-3 px-4 text-slate-700">{v['APPLICANT NAME'] || '—'}</td>
+                            <td className="py-3 px-4 text-slate-600 max-w-48 truncate">{v['ADDRESS'] || '—'}</td>
+                            <td className="py-3 px-4 text-slate-600">{v['ACTIVITY'] || '—'}</td>
+                            <td className="py-3 px-4 text-slate-600">{v['EMAIL ID'] || '—'}</td>
+                            <td className="py-3 px-4 font-semibold text-slate-800">{v['MOBILE NO.'] || '—'}</td>
+                            <td className="py-3 px-4 font-mono text-slate-500">{v['USER ID'] || '—'}</td>
                             <td className="py-3 px-4 font-mono text-slate-500">••••••••</td>
+                            <td className="py-3 px-4 text-slate-700 whitespace-nowrap">{issueDate || '—'}</td>
+                            <td className="py-3 px-4 font-semibold text-slate-800 whitespace-nowrap">{validDate || '—'}</td>
                             <td className="py-3 px-4">
-                              <div className="font-semibold text-slate-800">{v['MOBILE NO.'] || 'N/A'}</div>
-                              {v['EMAIL ID'] && <div className="text-[11px] text-slate-500">{v['EMAIL ID']}</div>}
+                              <span className="px-2 py-0.5 rounded-lg bg-slate-100 border border-slate-200 text-[11px] font-semibold text-slate-700">
+                                {v['REGISTRATION TYPE'] || '—'}
+                              </span>
                             </td>
-                            <td className="py-3 px-4 text-[11px] space-y-0.5">
-                              <div><span className="text-slate-400">Issue:</span> <span className="font-semibold text-slate-700">{v['ISSUE DATE'] || 'N/A'}</span></div>
-                              <div><span className="text-slate-400">Valid:</span> <span className="font-semibold text-amber-600">{v['VALID DATE'] || 'N/A'}</span></div>
-                              <div><StatusBadge status={r.computedStatus} /></div>
+                            <td className="py-3 px-4 whitespace-nowrap">
+                              <span className={`inline-block px-2 py-0.5 text-[10px] rounded-full border ${status.bgBadge}`}>
+                                {status.label}
+                              </span>
                             </td>
                             <td className="py-3 px-4 text-right whitespace-nowrap">
                               <button
@@ -1348,7 +1516,7 @@ export default function App() {
                       })}
                       {!totalFssaiCount && (
                         <tr>
-                          <td colSpan="6" className="px-4 py-8 text-center text-slate-400">
+                          <td colSpan="13" className="px-4 py-8 text-center text-slate-400">
                             No FSSAI records found. Click &ldquo;Add FSSAI Record&rdquo; or import from &ldquo;Open Register Table&rdquo;.
                           </td>
                         </tr>
@@ -1789,17 +1957,27 @@ function DynamicModuleView({ moduleKey, onRefreshModules, onNavigate, notify }) 
     if (field.type === 'dropdown') return <select {...common}><option value="">Select…</option>{field.options.map(option => <option key={option}>{option}</option>)}</select>;
     if (field.type === 'radio') return <div className="mt-2 flex flex-wrap gap-4">{(field.options || []).map((option, idx) => <label key={option} className="inline-flex items-center gap-2 text-sm font-normal text-slate-700"><input type="radio" name={field.excelColumnName} value={option} required={field.required && idx === 0} defaultChecked={editing.values?.[field.excelColumnName] === option} className="h-4 w-4 border-slate-300 text-indigo-600" /><span>{option}</span></label>)}</div>;
     if (field.type === 'checkbox') return <input name={field.excelColumnName} type="checkbox" defaultChecked={Boolean(editing.values?.[field.excelColumnName])} className="mt-2 h-4 w-4 rounded border-slate-300 text-indigo-600" />;
-    if (field.type === 'date') { const savedDate = editing.values?.[field.excelColumnName] || ''; const matchedDate = String(savedDate).match(/^(\d{2})\/(\d{2})\/(\d{4})$/); return <input {...common} type="date" defaultValue={matchedDate ? `${matchedDate[3]}-${matchedDate[2]}-${matchedDate[1]}` : savedDate} title="Select a date; it will be saved as DD/MM/YYYY" />; }
+    if (field.type === 'date') return <DateInputDDMMYYYY name={field.excelColumnName} required={field.required} defaultValue={editing.values?.[field.excelColumnName] || ''} className={common.className} />;
     if (field.isSensitive) return <div className="relative"><input {...common} type={formCredentialVisibility[field.fieldKey] ? 'text' : 'password'} className={`${common.className} pr-10`} placeholder={editing.recordId ? 'Leave blank to retain encrypted value' : (field.placeholder || '')} /><button type="button" onClick={() => setFormCredentialVisibility(current => ({ ...current, [field.fieldKey]: !current[field.fieldKey] }))} title={formCredentialVisibility[field.fieldKey] ? 'Hide value' : 'Show value'} className="absolute bottom-2 right-2 rounded-lg p-1.5 text-indigo-700 hover:bg-indigo-100">{formCredentialVisibility[field.fieldKey] ? <EyeOff className="h-4 w-4"/> : <Eye className="h-4 w-4"/>}</button></div>;
     return <input {...common} type={field.type === 'phone' ? 'tel' : field.type} inputMode={field.type === 'phone' ? 'numeric' : undefined} maxLength={field.type === 'phone' ? 10 : undefined} pattern={field.type === 'phone' ? '\\d{10}' : undefined} placeholder={field.placeholder || (field.type === 'phone' ? '10 digit mobile number' : '')} />;
   };
   if (isLoading && !schema) return <div className="rounded-2xl border border-slate-200 bg-white p-6 text-sm text-slate-500">Loading register…</div>;
   if (!schema) return <div className="rounded-2xl border border-slate-200 bg-white p-8 text-center"><ShieldAlert className="mx-auto h-7 w-7 text-amber-500"/><h3 className="mt-3 font-bold text-slate-800">Register not available</h3><p className="mt-1 text-sm text-slate-500">{loadError || 'No matching register was found.'}</p><button onClick={() => load().catch(() => {})} className="mt-4 rounded-xl bg-slate-900 px-4 py-2 text-xs font-semibold text-white">Try again</button></div>;
-  const expiring = records.filter(record => record.computedStatus === 'EXPIRING').length;
-  const expired = records.filter(record => record.computedStatus === 'EXPIRED').length;
+  const recordUrgency = record => {
+    const validDate = Object.entries(record.values || {}).find(([k]) => /VALID DATE|VALIDITY|BG EXPIRY/i.test(k))?.[1] || '';
+    return calculateDueStatus(validDate, 'Pending');
+  };
+  const expiring = records.filter(record => {
+    const s = recordUrgency(record);
+    return (s.daysDiff >= 0 && s.daysDiff <= 30) || record.computedStatus === 'EXPIRING';
+  }).length;
+  const expired = records.filter(record => {
+    const s = recordUrgency(record);
+    return s.daysDiff < 0 || record.computedStatus === 'EXPIRED';
+  }).length;
   return <div className="space-y-4">
     <section className="overflow-hidden rounded-3xl bg-gradient-to-br from-slate-950 via-slate-900 to-indigo-950 p-6 text-white shadow-xl"><div className="flex flex-wrap items-start justify-between gap-5"><div><span className="rounded-full bg-indigo-400/15 px-2.5 py-1 text-[10px] font-bold uppercase tracking-widest text-indigo-200">Group {schema.group} · licence register</span><h2 className="mt-3 text-2xl font-black tracking-tight">{schema.name}</h2><p className="mt-1 text-sm text-slate-300">{schema.description || 'Manage client registrations in a secure, Excel-compatible workspace.'}</p></div><div className="flex flex-wrap gap-2"><input ref={inputRef} type="file" accept=".xlsx,.xls" onChange={importWorkbook} className="hidden"/><button onClick={() => inputRef.current?.click()} className="rounded-xl border border-white/20 bg-white/10 px-3 py-2 text-xs font-bold hover:bg-white/20">Import Excel</button><button onClick={exportWorkbook} className="rounded-xl border border-white/20 bg-white/10 px-3 py-2 text-xs font-bold hover:bg-white/20">Export Excel</button>{!schema.isSystemProtected && <button onClick={async () => { if (!window.confirm(`Delete ${schema.name}? Its records will be retained as archived data.`)) return; await api.archiveForm(schema.key); await onRefreshModules(); onNavigate('dashboard'); notify('Custom form removed from the menu', 'success'); }} className="rounded-xl border border-red-300/40 bg-red-500/10 px-3 py-2 text-xs font-bold text-red-200 hover:bg-red-500/20">Delete form</button>}<button onClick={() => setEditing({ values: {} })} className="rounded-xl bg-amber-400 px-3 py-2 text-xs font-bold text-slate-950 hover:bg-amber-300"><Plus className="mr-1 inline h-3.5 w-3.5"/>Add record</button></div></div><div className="mt-6 grid grid-cols-3 gap-3"><Metric label="Records" value={records.length}/><Metric label="Expiring" value={expiring} tone="amber"/><Metric label="Expired" value={expired} tone="red"/></div></section>
-    <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm"><div className="flex flex-col gap-3 border-b p-4 sm:flex-row"><div className="relative flex-1"><Search className="absolute left-3 top-2.5 h-4 w-4 text-slate-400"/><input value={query} onChange={event => setQuery(event.target.value)} onKeyDown={event => event.key === 'Enter' && load()} placeholder="Search firm or applicant, then press Enter" className="w-full rounded-xl border border-slate-300 py-2 pl-9 pr-3 text-xs outline-none focus:border-indigo-500"/></div><select value={status} onChange={event => setStatus(event.target.value)} className="rounded-xl border border-slate-300 px-3 py-2 text-xs"><option value="">All statuses</option><option value="ACTIVE">Active</option><option value="EXPIRING">Expiring</option><option value="EXPIRED">Expired</option></select></div><div className="overflow-x-auto"><table className="w-full text-left text-xs"><thead className="bg-slate-900 text-[10px] font-bold uppercase tracking-wide text-white"><tr>{schema.fields.map(field => <th key={field.fieldKey} className="whitespace-nowrap p-3">{field.label}</th>)}<th className="p-3">Status</th><th className="sticky right-0 bg-slate-900 p-3">Actions</th></tr></thead><tbody className="divide-y divide-slate-100">{records.map(record => <tr key={record.recordId} className="hover:bg-indigo-50/30">{schema.fields.map(field => { const credentialKey = `${record.recordId}:${field.fieldKey}`; const visibleValue = revealedCredentials[credentialKey]; return <td key={field.fieldKey} className="max-w-48 p-3 text-slate-700">{field.isSensitive ? <span className="flex items-center gap-1"><span className="max-w-28 truncate">{visibleValue ?? (record.values?.[field.excelColumnName] || '—')}</span>{record.values?.[field.excelColumnName] && <button type="button" title={visibleValue !== undefined ? 'Hide credential' : 'Show credential'} onClick={() => toggleCredential(record, field)} className="rounded p-1 text-indigo-700 hover:bg-indigo-100">{visibleValue !== undefined ? <EyeOff className="h-3.5 w-3.5"/> : <Eye className="h-3.5 w-3.5"/>}</button>}</span> : <span className="block truncate">{record.values?.[field.excelColumnName] || '—'}</span>}</td>; })}<td className="p-3"><StatusBadge status={record.computedStatus}/></td><td className="sticky right-0 whitespace-nowrap bg-white p-3"><button onClick={() => setEditing(record)} className="mr-2 rounded-lg px-2 py-1 font-semibold text-indigo-700 hover:bg-indigo-50">Edit</button><button onClick={async () => { if (!window.confirm('Permanently delete this record? This cannot be undone.')) return; await api.deleteFormRecord(moduleKey, record.recordId); await load(); onRefreshModules(); notify('Record permanently deleted', 'success'); }} className="rounded-lg px-2 py-1 font-semibold text-red-600 hover:bg-red-50">Delete</button></td></tr>)}{!records.length && <tr><td colSpan={schema.fields.length + 2} className="p-12 text-center text-slate-400">No records match this view. Add a record or import the matching Excel sheet.</td></tr>}</tbody></table></div></div>
+    <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm"><div className="flex flex-col gap-3 border-b p-4 sm:flex-row"><div className="relative flex-1"><Search className="absolute left-3 top-2.5 h-4 w-4 text-slate-400"/><input value={query} onChange={event => setQuery(event.target.value)} onKeyDown={event => event.key === 'Enter' && load()} placeholder="Search firm or applicant, then press Enter" className="w-full rounded-xl border border-slate-300 py-2 pl-9 pr-3 text-xs outline-none focus:border-indigo-500"/></div><select value={status} onChange={event => setStatus(event.target.value)} className="rounded-xl border border-slate-300 px-3 py-2 text-xs"><option value="">All statuses</option><option value="ACTIVE">Active</option><option value="EXPIRING">Expiring</option><option value="EXPIRED">Expired</option></select></div><div className="overflow-x-auto"><table className="w-full text-left text-xs"><thead className="bg-slate-900 text-[10px] font-bold uppercase tracking-wide text-white"><tr>{schema.fields.map(field => <th key={field.fieldKey} className="whitespace-nowrap p-3">{field.label}</th>)}<th className="p-3">Urgency / Status</th><th className="sticky right-0 bg-slate-900 p-3">Actions</th></tr></thead><tbody className="divide-y divide-slate-100">{records.map(record => { const urgency = recordUrgency(record); return <tr key={record.recordId} className={`hover:bg-indigo-50/30 ${urgency.rowClass}`}>{schema.fields.map(field => { const credentialKey = `${record.recordId}:${field.fieldKey}`; const visibleValue = revealedCredentials[credentialKey]; return <td key={field.fieldKey} className="max-w-48 p-3 text-slate-700">{field.isSensitive ? <span className="flex items-center gap-1"><span className="max-w-28 truncate">{visibleValue ?? (record.values?.[field.excelColumnName] || '—')}</span>{record.values?.[field.excelColumnName] && <button type="button" title={visibleValue !== undefined ? 'Hide credential' : 'Show credential'} onClick={() => toggleCredential(record, field)} className="rounded p-1 text-indigo-700 hover:bg-indigo-100">{visibleValue !== undefined ? <EyeOff className="h-3.5 w-3.5"/> : <Eye className="h-3.5 w-3.5"/>}</button>}</span> : <span className="block truncate">{record.values?.[field.excelColumnName] || '—'}</span>}</td>; })}<td className="p-3 whitespace-nowrap">{urgency.category !== 'NONE' ? <span className={`inline-block px-2 py-0.5 text-[10px] rounded-full border ${urgency.bgBadge}`}>{urgency.label}</span> : <StatusBadge status={record.computedStatus}/>}</td><td className="sticky right-0 whitespace-nowrap bg-white p-3"><button onClick={() => setEditing(record)} className="mr-2 rounded-lg px-2 py-1 font-semibold text-indigo-700 hover:bg-indigo-50">Edit</button><button onClick={async () => { if (!window.confirm('Permanently delete this record? This cannot be undone.')) return; await api.deleteFormRecord(moduleKey, record.recordId); await load(); onRefreshModules(); notify('Record permanently deleted', 'success'); }} className="rounded-lg px-2 py-1 font-semibold text-red-600 hover:bg-red-50">Delete</button></td></tr>; })}{!records.length && <tr><td colSpan={schema.fields.length + 2} className="p-12 text-center text-slate-400">No records match this view. Add a record or import the matching Excel sheet.</td></tr>}</tbody></table></div></div>
     {editing && <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-4 backdrop-blur-sm"><form onSubmit={save} className="max-h-[88vh] w-full max-w-4xl overflow-y-auto rounded-3xl bg-white shadow-2xl"><div className="sticky top-0 z-10 flex items-center justify-between border-b bg-white px-6 py-4"><div><h3 className="font-bold text-slate-900">{editing.recordId ? 'Edit' : 'New'} {schema.name} record</h3><p className="mt-0.5 text-[11px] text-slate-500">Sensitive credentials are encrypted before database storage.</p></div><button type="button" onClick={() => setEditing(null)} className="rounded-lg p-1 text-slate-500 hover:bg-slate-100"><X className="h-5 w-5"/></button></div><div className="grid grid-cols-1 gap-4 p-6 sm:grid-cols-2">{schema.fields.map(field => <div key={field.fieldKey} className={`text-xs font-bold text-slate-700 ${field.type === 'textarea' ? 'sm:col-span-2' : ''}`}><span>{field.label}{field.required && <span className="text-red-500"> *</span>}</span>{controlFor(field)}</div>)}</div><div className="sticky bottom-0 flex justify-end gap-2 border-t bg-white px-6 py-4"><button type="button" onClick={() => setEditing(null)} className="rounded-xl border border-slate-300 px-4 py-2 text-xs font-semibold">Cancel</button><button className="rounded-xl bg-slate-900 px-4 py-2 text-xs font-bold text-white">Save record</button></div></form></div>}
   </div>;
 }
@@ -1840,7 +2018,16 @@ function ClientModal({ client, onClose, onSave }) {
             {CLIENT_COLUMNS.map(([key, label, required, type]) => (
               <div key={key} className={key === 'address' ? 'sm:col-span-2' : ''}>
                 <label className="block font-bold text-slate-700 mb-1">{label}{required ? ' *' : ''}</label>
-                <input type={type || (key === 'emailId' ? 'email' : key === 'mobileNo' ? 'tel' : 'text')} required={Boolean(required)} value={formData[key]} onChange={(e) => setFormData({ ...formData, [key]: e.target.value })} className="w-full px-3 py-2 border border-slate-300 rounded-xl focus:ring-2 focus:ring-amber-500 focus:outline-none" />
+                {type === 'date' ? (
+                  <DateInputDDMMYYYY
+                    required={Boolean(required)}
+                    value={formData[key]}
+                    onChange={(val) => setFormData({ ...formData, [key]: val })}
+                    className="w-full px-3 py-2 border border-slate-300 rounded-xl focus:ring-2 focus:ring-amber-500 focus:outline-none"
+                  />
+                ) : (
+                  <input type={type || (key === 'emailId' ? 'email' : key === 'mobileNo' ? 'tel' : 'text')} required={Boolean(required)} value={formData[key]} onChange={(e) => setFormData({ ...formData, [key]: e.target.value })} className="w-full px-3 py-2 border border-slate-300 rounded-xl focus:ring-2 focus:ring-amber-500 focus:outline-none" />
+                )}
               </div>
             ))}
           </div>
@@ -1871,30 +2058,32 @@ function FssaiModal({ record, onClose, onSave }) {
   const [form, setForm] = useState({
     id: record?.id || '',
     firmName: record?.firmName || '',
+    applicantName: record?.applicantName || '',
     address: record?.address || '',
+    activity: record?.activity || '',
     emailId: record?.emailId || '',
-    emailPassword: record?.emailPassword || '',
-    oldFssaiUserId: record?.oldFssaiUserId || '',
-    licenseNoUserId: record?.licenseNoUserId || '',
-    password: record?.password || '',
     mobNo: record?.mobNo || '',
-    issueDate: record?.issueDate || '',
-    validUpto: record?.validUpto || '',
-    renewalDate: record?.renewalDate || '',
-    village: record?.village || '',
-    taluka: record?.taluka || '',
-    district: record?.district || ''
+    userId: record?.userId || record?.licenseNoUserId || '',
+    password: record?.password || '',
+    issueDate: formatToDDMMYYYY(record?.issueDate || ''),
+    validDate: formatToDDMMYYYY(record?.validDate || record?.validUpto || ''),
+    registrationType: record?.registrationType || ''
   });
 
   const handleSubmit = (e) => {
     e.preventDefault();
     const { id, ...rest } = form;
-    onSave(id ? form : rest);
+    const payload = {
+      ...rest,
+      licenseNoUserId: form.userId,
+      validUpto: form.validDate
+    };
+    onSave(id ? { ...payload, id } : payload);
   };
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 backdrop-blur-sm p-4 overflow-y-auto">
-      <div className="bg-white w-full max-w-2xl rounded-3xl shadow-2xl overflow-hidden border border-slate-200 my-8">
+      <div className="bg-white w-full max-w-3xl rounded-3xl shadow-2xl overflow-hidden border border-slate-200 my-8">
         <div className="bg-slate-900 text-white px-6 py-4 flex items-center justify-between border-b border-slate-800">
           <div className="flex items-center space-x-2">
             <ShieldCheck className="w-5 h-5 text-amber-400" />
@@ -1908,59 +2097,26 @@ function FssaiModal({ record, onClose, onSave }) {
         </div>
 
         <form onSubmit={handleSubmit} className="p-6 space-y-4 text-xs max-h-[75vh] overflow-y-auto">
-          <div>
-            <label className="block font-bold text-slate-700 mb-1">Firm Name *</label>
-            <input
-              type="text"
-              required
-              value={form.firmName}
-              onChange={(e) => setForm({ ...form, firmName: e.target.value })}
-              placeholder="e.g. Maruti Foods & Bakers"
-              className="w-full px-3 py-2 border border-slate-300 rounded-xl focus:ring-2 focus:ring-amber-500 focus:outline-none"
-            />
-          </div>
-
-          <div>
-            <label className="block font-bold text-slate-700 mb-1">Address</label>
-            <input
-              type="text"
-              value={form.address}
-              onChange={(e) => setForm({ ...form, address: e.target.value })}
-              placeholder="Shop/Plot address"
-              className="w-full px-3 py-2 border border-slate-300 rounded-xl focus:ring-2 focus:ring-amber-500 focus:outline-none"
-            />
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
-              <label className="block font-bold text-slate-700 mb-1">Village</label>
-              <input
-                type="password"
-                autoComplete="off"
-                value={form.village}
-                onChange={(e) => setForm({ ...form, village: e.target.value })}
-                placeholder="Village"
-                className="w-full px-3 py-2 border border-slate-300 rounded-xl focus:ring-2 focus:ring-amber-500 focus:outline-none"
-              />
-            </div>
-            <div>
-              <label className="block font-bold text-slate-700 mb-1">Taluka</label>
-              <input
-                type="password"
-                autoComplete="off"
-                value={form.taluka}
-                onChange={(e) => setForm({ ...form, taluka: e.target.value })}
-                placeholder="Taluka"
-                className="w-full px-3 py-2 border border-slate-300 rounded-xl focus:ring-2 focus:ring-amber-500 focus:outline-none"
-              />
-            </div>
-            <div>
-              <label className="block font-bold text-slate-700 mb-1">District</label>
+              <label className="block font-bold text-slate-700 mb-1">FIRM NAME *</label>
               <input
                 type="text"
-                value={form.district}
-                onChange={(e) => setForm({ ...form, district: e.target.value })}
-                placeholder="District"
+                required
+                value={form.firmName}
+                onChange={(e) => setForm({ ...form, firmName: e.target.value })}
+                placeholder="e.g. Maruti Foods & Bakers"
+                className="w-full px-3 py-2 border border-slate-300 rounded-xl focus:ring-2 focus:ring-amber-500 focus:outline-none"
+              />
+            </div>
+            <div>
+              <label className="block font-bold text-slate-700 mb-1">APPLICANT NAME *</label>
+              <input
+                type="text"
+                required
+                value={form.applicantName}
+                onChange={(e) => setForm({ ...form, applicantName: e.target.value })}
+                placeholder="Applicant full name"
                 className="w-full px-3 py-2 border border-slate-300 rounded-xl focus:ring-2 focus:ring-amber-500 focus:outline-none"
               />
             </div>
@@ -1968,7 +2124,30 @@ function FssaiModal({ record, onClose, onSave }) {
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
-              <label className="block font-bold text-slate-700 mb-1">Email-Id</label>
+              <label className="block font-bold text-slate-700 mb-1">ADDRESS</label>
+              <input
+                type="text"
+                value={form.address}
+                onChange={(e) => setForm({ ...form, address: e.target.value })}
+                placeholder="Business address"
+                className="w-full px-3 py-2 border border-slate-300 rounded-xl focus:ring-2 focus:ring-amber-500 focus:outline-none"
+              />
+            </div>
+            <div>
+              <label className="block font-bold text-slate-700 mb-1">ACTIVITY</label>
+              <input
+                type="text"
+                value={form.activity}
+                onChange={(e) => setForm({ ...form, activity: e.target.value })}
+                placeholder="e.g. Manufacturing / Trading / Retail"
+                className="w-full px-3 py-2 border border-slate-300 rounded-xl focus:ring-2 focus:ring-amber-500 focus:outline-none"
+              />
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div>
+              <label className="block font-bold text-slate-700 mb-1">EMAIL ID</label>
               <input
                 type="email"
                 value={form.emailId}
@@ -1978,41 +2157,34 @@ function FssaiModal({ record, onClose, onSave }) {
               />
             </div>
             <div>
-              <label className="block font-bold text-slate-700 mb-1">E-mail Password</label>
+              <label className="block font-bold text-slate-700 mb-1">MOBILE NO. *</label>
               <input
-                type="text"
-                value={form.emailPassword}
-                onChange={(e) => setForm({ ...form, emailPassword: e.target.value })}
-                placeholder="Email password"
+                type="tel"
+                required
+                maxLength={10}
+                pattern="\d{10}"
+                value={form.mobNo}
+                onChange={(e) => setForm({ ...form, mobNo: e.target.value })}
+                placeholder="10 digit mobile number"
                 className="w-full px-3 py-2 border border-slate-300 rounded-xl focus:ring-2 focus:ring-amber-500 focus:outline-none"
               />
             </div>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
-              <label className="block font-bold text-slate-700 mb-1">Old FSSAI User-ID</label>
-              <input
-                type="text"
-                value={form.oldFssaiUserId}
-                onChange={(e) => setForm({ ...form, oldFssaiUserId: e.target.value })}
-                placeholder="Old ID"
-                className="w-full px-3 py-2 border border-slate-300 rounded-xl focus:ring-2 focus:ring-amber-500 focus:outline-none"
-              />
-            </div>
-            <div>
-              <label className="block font-bold text-slate-700 mb-1">License No. / User ID *</label>
+              <label className="block font-bold text-slate-700 mb-1">USER ID *</label>
               <input
                 type="text"
                 required
-                value={form.licenseNoUserId}
-                onChange={(e) => setForm({ ...form, licenseNoUserId: e.target.value })}
-                placeholder="License number"
+                value={form.userId}
+                onChange={(e) => setForm({ ...form, userId: e.target.value })}
+                placeholder="FSSAI User ID / License No."
                 className="w-full px-3 py-2 border border-slate-300 rounded-xl focus:ring-2 focus:ring-amber-500 focus:outline-none"
               />
             </div>
             <div>
-              <label className="block font-bold text-slate-700 mb-1">Password *</label>
+              <label className="block font-bold text-slate-700 mb-1">PASSWORD *</label>
               <input
                 type="text"
                 required
@@ -2024,47 +2196,35 @@ function FssaiModal({ record, onClose, onSave }) {
             </div>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
             <div>
-              <label className="block font-bold text-slate-700 mb-1">Mob. No. *</label>
-              <input
-                type="tel"
-                required
-                value={form.mobNo}
-                onChange={(e) => setForm({ ...form, mobNo: e.target.value })}
-                placeholder="919876543210"
-                className="w-full px-3 py-2 border border-slate-300 rounded-xl focus:ring-2 focus:ring-amber-500 focus:outline-none"
-              />
-            </div>
-            <div>
-              <label className="block font-bold text-slate-700 mb-1">Issue Date</label>
-              <input
-                type="date"
+              <label className="block font-bold text-slate-700 mb-1">ISSUE DATE (DD/MM/YYYY)</label>
+              <DateInputDDMMYYYY
                 value={form.issueDate}
-                onChange={(e) => setForm({ ...form, issueDate: e.target.value })}
-                className="w-full px-3 py-2 border border-slate-300 rounded-xl focus:ring-2 focus:ring-amber-500 focus:outline-none"
-              />
-            </div>
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <div>
-              <label className="block font-bold text-slate-700 mb-1">Valid Upto</label>
-              <input
-                type="date"
-                value={form.validUpto}
-                onChange={(e) => setForm({ ...form, validUpto: e.target.value })}
+                onChange={(val) => setForm({ ...form, issueDate: val })}
                 className="w-full px-3 py-2 border border-slate-300 rounded-xl focus:ring-2 focus:ring-amber-500 focus:outline-none"
               />
             </div>
             <div>
-              <label className="block font-bold text-slate-700 mb-1">Renewal Date</label>
-              <input
-                type="date"
-                value={form.renewalDate}
-                onChange={(e) => setForm({ ...form, renewalDate: e.target.value })}
+              <label className="block font-bold text-slate-700 mb-1">VALID DATE (DD/MM/YYYY)</label>
+              <DateInputDDMMYYYY
+                value={form.validDate}
+                onChange={(val) => setForm({ ...form, validDate: val })}
                 className="w-full px-3 py-2 border border-slate-300 rounded-xl focus:ring-2 focus:ring-amber-500 focus:outline-none"
               />
+            </div>
+            <div>
+              <label className="block font-bold text-slate-700 mb-1">REGISTRATION TYPE</label>
+              <select
+                value={form.registrationType}
+                onChange={(e) => setForm({ ...form, registrationType: e.target.value })}
+                className="w-full px-3 py-2 border border-slate-300 rounded-xl bg-white focus:ring-2 focus:ring-amber-500 focus:outline-none"
+              >
+                <option value="">Select…</option>
+                <option value="Registration">Registration</option>
+                <option value="State">State</option>
+                <option value="Central">Central</option>
+              </select>
             </div>
           </div>
 

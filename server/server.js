@@ -66,10 +66,11 @@ const clientSchema = new mongoose.Schema({
 }, schemaOptions);
 const fssaiSchema = new mongoose.Schema({
   id: { type: Number, required: true, unique: true, index: true },
-  firmName: String, address: String, emailId: String, emailPassword: String,
-  oldFssaiUserId: String, licenseNoUserId: String, password: String, mobNo: String,
-  issueDate: String, validUpto: String, renewalDate: String, village: String,
-  taluka: String, district: String, addedDate: String
+  firmName: String, applicantName: String, address: String, activity: String,
+  emailId: String, emailPassword: String,
+  oldFssaiUserId: String, licenseNoUserId: String, userId: String, password: String, mobNo: String,
+  issueDate: String, validDate: String, validUpto: String, renewalDate: String,
+  registrationType: String, village: String, taluka: String, district: String, addedDate: String
 }, schemaOptions);
 const whatsappLogSchema = new mongoose.Schema({
   id: { type: Number, required: true, unique: true, index: true },
@@ -135,13 +136,14 @@ async function audit(action, entity, entityId, meta = {}) { await ActivityLog.cr
 function mobileValidationError(fields, values) { const mobile = fields.find(field => field.type === 'phone' || /MOBILE|PHONE/i.test(field.excelColumnName)); if (!mobile || !values[mobile.excelColumnName]) return null; return /^\d{10}$/.test(String(values[mobile.excelColumnName]).replace(/\s|-/g, '')) ? null : `${mobile.label} must be exactly 10 digits.`; }
 function dateValidationError(fields, values) { const date = fields.find(field => field.type === 'date' && values[field.excelColumnName] && !/^\d{2}\/\d{2}\/\d{4}$/.test(String(values[field.excelColumnName]).trim())); return date ? `${date.label} must use DD/MM/YYYY format.` : null; }
 const fieldOverrides = {
+  fssai: { 'REGISTRATION TYPE': { type: 'dropdown', options: ['Registration', 'State', 'Central'] } },
   udyam: { 'REGISTRATION TYPE': { type: 'dropdown', options: ['Registration', 'State', 'Central'] } },
   pollution: { TYPE: { type: 'dropdown', options: ['Establish', 'Operate', 'Renewal'] }, CATEGORY: { type: 'dropdown', options: ['Red', 'Orange', 'Green', 'White'] } },
   psi_2019_final: { TYPE: { type: 'dropdown', options: ['New', 'Expansion'] } },
   gst_it_pt: { 'CLAIM TYPE': { type: 'dropdown', options: ['GST', 'IT', 'PT'] } }
 };
 const moduleKeyAliases = { fssai_certificates: 'fssai', factory_license_list: 'factory_list', gst_list: 'gst', gst_it_pt_claim: 'gst_it_pt', midc_list: 'midc', annsaheb_patil_mahamandal: 'annasaheb_patil', obc_mahamandal: 'obc', vjnt_mahamandal: 'vjnt' };
-async function queueExpiryNotifications(record, values) { const date = Object.entries(values).find(([key]) => /VALID DATE|VALIDITY/i.test(key))?.[1]; if (!date) return; const days = Math.ceil((new Date(date).setHours(0,0,0,0) - new Date().setHours(0,0,0,0)) / 86400000); const threshold = days < 0 ? 'expired' : String(days); if (!['30', '15', '7', '1', 'expired'].includes(threshold)) return; for (const channel of ['email', 'whatsapp']) await Notification.updateOne({ recordId: record.recordId, threshold, channel }, { $setOnInsert: { recordId: record.recordId, threshold, channel, status: 'pending', message: `${record.computedStatus} licence alert` } }, { upsert: true }); }
+async function queueExpiryNotifications(record, values) { const date = Object.entries(values).find(([key]) => /VALID DATE|VALIDITY/i.test(key))?.[1]; if (!date) return; const parsed = parseDateValue(date); if (!parsed || Number.isNaN(parsed.getTime())) return; const days = Math.ceil((parsed.setHours(0,0,0,0) - new Date().setHours(0,0,0,0)) / 86400000); const threshold = days < 0 ? 'expired' : String(days); if (!['30', '15', '7', '1', 'expired'].includes(threshold)) return; for (const channel of ['email', 'whatsapp']) await Notification.updateOne({ recordId: record.recordId, threshold, channel }, { $setOnInsert: { recordId: record.recordId, threshold, channel, status: 'pending', message: `${record.computedStatus} licence alert` } }, { upsert: true }); }
 async function seedModules() { for (const [group, name, source] of MODULE_SEED) { const key = moduleKeyAliases[keyFor(name)] || keyFor(name); const module = await LicenceModule.findOneAndUpdate({ key }, { $set: { name, group, description: `${name} register`, isArchived: false }, $setOnInsert: { key, icon: 'FileSpreadsheet', isSystemProtected: true } }, { upsert: true, returnDocument: 'after' }); const columns = source.split('|'); for (const [order, excelColumnName] of columns.entries()) { const override = fieldOverrides[key]?.[excelColumnName] || {}; await CustomFieldDefinition.findOneAndUpdate({ moduleId: module._id, excelColumnName }, { $set: { moduleId: module._id, fieldKey: keyFor(excelColumnName), excelColumnName, label: excelColumnName, type: override.type || fieldType(excelColumnName), required: false, options: override.options || [], order, enabled: true, isSensitive: isSensitive(excelColumnName) } }, { upsert: true }); } await CustomFieldDefinition.updateMany({ moduleId: module._id, excelColumnName: { $nin: columns } }, { $set: { enabled: false } }); } }
 
 function getWhatsAppRecipient(phone) {
