@@ -7,3 +7,35 @@ body {
   font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Oxygen, Ubuntu, Cantarell, sans-serif;
   background-color: #f8fafc;
 }
+
+tbody td.sticky.right-0 {
+  background-color: transparent !important;
+}
+
+tbody tr.status-paid:hover {
+  background-color: #d1fae5 !important;
+}
+
+tbody tr.status-overdue:hover {
+  background-color: #fecaca !important;
+}
+
+tbody tr.status-extremely-urgent:hover {
+  background-color: #fed7aa !important;
+}
+
+tbody tr.status-urgent:hover {
+  background-color: #fde68a !important;
+}
+
+tbody tr.status-warning:hover {
+  background-color: #fef08a !important;
+}
+
+tbody tr.status-early:hover {
+  background-color: #bfdbfe !important;
+}
+
+tbody tr:not(.status-row):hover {
+  background-color: #f1f5f9;
+}

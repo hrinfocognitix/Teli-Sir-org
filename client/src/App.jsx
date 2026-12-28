@@ -179,7 +179,7 @@ function calculateDueStatus(dueDateStr, paymentStatus) {
       daysDiff: 9999,
       label: '🟢 Settled / Paid',
       bgBadge: 'bg-emerald-100 text-emerald-800 border-emerald-300',
-      rowClass: 'bg-emerald-50/20'
+      rowClass: 'status-row status-paid bg-emerald-50/20'
     };
   }
 
@@ -206,7 +206,7 @@ function calculateDueStatus(dueDateStr, paymentStatus) {
       daysDiff,
       label: `🔴 Overdue (${Math.abs(daysDiff)}d ago)`,
       bgBadge: 'bg-red-100 text-red-800 border-red-300 font-bold',
-      rowClass: 'bg-red-50/70 border-l-4 border-l-red-600'
+      rowClass: 'status-row status-overdue bg-red-50/70 border-l-4 border-l-red-600'
     };
   } else if (daysDiff <= 2) {
     return {
@@ -214,7 +214,7 @@ function calculateDueStatus(dueDateStr, paymentStatus) {
       daysDiff,
       label: daysDiff === 0 ? '🟠 2 Days (Today)' : `🟠 2 Days (${daysDiff}d)`,
       bgBadge: 'bg-orange-100 text-orange-800 border-orange-300 font-bold',
-      rowClass: 'bg-orange-50/60 border-l-4 border-l-orange-500'
+      rowClass: 'status-row status-extremely-urgent bg-orange-50/60 border-l-4 border-l-orange-500'
     };
   } else if (daysDiff <= 7) {
     return {
@@ -222,7 +222,7 @@ function calculateDueStatus(dueDateStr, paymentStatus) {
       daysDiff,
       label: `🟡 1 Week (${daysDiff}d)`,
       bgBadge: 'bg-amber-100 text-amber-800 border-amber-300 font-semibold',
-      rowClass: 'bg-amber-50/30 border-l-2 border-l-amber-400'
+      rowClass: 'status-row status-urgent bg-amber-50/30 border-l-2 border-l-amber-400'
     };
   } else if (daysDiff <= 15) {
     return {
@@ -230,7 +230,7 @@ function calculateDueStatus(dueDateStr, paymentStatus) {
       daysDiff,
       label: `🟡 15 Days (${daysDiff}d)`,
       bgBadge: 'bg-yellow-100 text-yellow-800 border-yellow-300',
-      rowClass: 'bg-yellow-50/20'
+      rowClass: 'status-row status-warning bg-yellow-50/20'
     };
   } else if (daysDiff <= 30) {
     return {
@@ -238,7 +238,7 @@ function calculateDueStatus(dueDateStr, paymentStatus) {
       daysDiff,
       label: `🔵 1 Month (${daysDiff}d)`,
       bgBadge: 'bg-blue-100 text-blue-800 border-blue-300',
-      rowClass: 'bg-blue-50/10'
+      rowClass: 'status-row status-early bg-blue-50/10'
     };
   } else {
     return {
@@ -1130,7 +1130,7 @@ export default function App() {
                           {filteredClients.map(item => {
                             const status = calculateDueStatus(item.dueDate, item.paymentStatus);
                             return (
-                              <tr key={item.id} className={`hover:bg-slate-50 transition ${status.rowClass}`}>
+                              <tr key={item.id} className={`transition ${status.rowClass}`}>
                                 <td className="py-3 px-4">
                                   <div className="font-bold text-slate-900">{item.name}</div>
                                   <div className="text-[10px] text-slate-500 flex items-center gap-2 mt-0.5">
@@ -1304,7 +1304,7 @@ export default function App() {
                       </thead>
                       <tbody className="divide-y divide-slate-100 text-xs">
                         {visibleClients.map(item => (
-                          <tr key={item.id} className={`hover:bg-slate-50 transition ${item.urgency.rowClass}`}>
+                          <tr key={item.id} className={`transition ${item.urgency.rowClass}`}>
                             <td className="py-3 px-4 font-bold text-slate-900">{item.firmName}</td>
                             <td className="py-3 px-4 text-slate-700">{item.applicantName}</td>
                             <td className="py-3 px-4">
@@ -1482,7 +1482,7 @@ export default function App() {
                         .map(row => {
                           const isVisible = row.kind === 'direct' && showPasswordsMap[row.record.id];
                           return (
-                            <tr key={row.key} className={`hover:bg-slate-50 transition ${row.status.rowClass}`}>
+                            <tr key={row.key} className={`transition ${row.status.rowClass}`}>
                               <td className="py-3 px-4 font-bold text-slate-900">{row.firmName}</td>
                               <td className="py-3 px-4 text-slate-700">{row.applicantName}</td>
                               <td className="py-3 px-4 text-slate-600 max-w-48 truncate">{row.address}</td>
@@ -1587,7 +1587,7 @@ export default function App() {
                       .filter(item => item.paymentStatus !== 'Paid' && ['OVERDUE', 'EXTREMELY_URGENT', 'URGENT', 'WARNING', 'EARLY'].includes(item.status.category))
                       .sort((a, b) => a.status.daysDiff - b.status.daysDiff)
                       .map(item => (
-                        <tr key={item.id} className={`hover:bg-slate-50 ${item.status.rowClass}`}>
+                        <tr key={item.id} className={item.status.rowClass}>
                           <td className="py-3 px-4 font-bold text-slate-800">{item.name}</td>
                           <td className="py-3 px-4 text-slate-600">{item.service}</td>
                           <td className="py-3 px-4">
