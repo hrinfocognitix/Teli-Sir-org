@@ -25,11 +25,11 @@ tbody tr.status-extremely-urgent {
 }
 
 tbody tr.status-urgent {
-  background-color: #fef3c7 !important;
+  background-color: #facc15 !important;
 }
 
 tbody tr.status-warning {
-  background-color: #fef9c3 !important;
+  background-color: #fde047 !important;
 }
 
 tbody tr.status-early {
@@ -53,11 +53,11 @@ tbody tr.status-extremely-urgent:hover {
 }
 
 tbody tr.status-urgent:hover {
-  background-color: #fde68a !important;
+  background-color: #eab308 !important;
 }
 
 tbody tr.status-warning:hover {
-  background-color: #fef08a !important;
+  background-color: #facc15 !important;
 }
 
 tbody tr.status-early:hover {
