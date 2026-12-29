@@ -12,6 +12,34 @@ tbody td.sticky.right-0 {
   background-color: transparent !important;
 }
 
+tbody tr.status-paid {
+  background-color: #ecfdf5 !important;
+}
+
+tbody tr.status-overdue {
+  background-color: #fee2e2 !important;
+}
+
+tbody tr.status-extremely-urgent {
+  background-color: #ffedd5 !important;
+}
+
+tbody tr.status-urgent {
+  background-color: #fef3c7 !important;
+}
+
+tbody tr.status-warning {
+  background-color: #fef9c3 !important;
+}
+
+tbody tr.status-early {
+  background-color: #eff6ff !important;
+}
+
+tbody tr.status-row td {
+  background-color: transparent !important;
+}
+
 tbody tr.status-paid:hover {
   background-color: #d1fae5 !important;
 }
@@ -34,6 +62,15 @@ tbody tr.status-warning:hover {
 
 tbody tr.status-early:hover {
   background-color: #bfdbfe !important;
+}
+
+tbody tr.status-paid:hover td,
+tbody tr.status-overdue:hover td,
+tbody tr.status-extremely-urgent:hover td,
+tbody tr.status-urgent:hover td,
+tbody tr.status-warning:hover td,
+tbody tr.status-early:hover td {
+  background-color: transparent !important;
 }
 
 tbody tr:not(.status-row):hover {
