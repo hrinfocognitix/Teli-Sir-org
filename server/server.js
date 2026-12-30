@@ -51,6 +51,51 @@ app.use('/api', (req, res, next) => {
 });
 
 const schemaOptions = { versionKey: false };
+const PAYMENT_MODES = ['GPay', 'PhonePe', 'Bank Transfer', 'Cash'];
+const PAYMENT_STATUSES = ['Paid', 'Pending', 'Overdue'];
+const paymentHistoryEntrySchema = new mongoose.Schema({
+  entryId: { type: String, required: true },
+  feesRs: { type: Number, required: true, min: 0 },
+  paymentMode: { type: String, enum: PAYMENT_MODES, required: true },
+  paymentStatus: { type: String, enum: PAYMENT_STATUSES, required: true },
+  paymentDate: { type: String, default: '' },
+  createdAt: { type: Date, default: Date.now }
+}, { _id: false, versionKey: false });
+
+function paymentValidationError(source, { requireFees = false } = {}) {
+  if (!source) return requireFees ? 'Fees (Rs.) is required.' : null;
+  const rawFees = source.feesRs ?? source.amount;
+  const hasFees = rawFees !== undefined && rawFees !== null && String(rawFees).trim() !== '';
+  if (requireFees && !hasFees) return 'Fees (Rs.) is required.';
+  if (hasFees) {
+    const parsedFees = Number(rawFees);
+    if (!Number.isFinite(parsedFees) || parsedFees < 0) {
+      return 'Fees (Rs.) must be a non-negative number.';
+    }
+  }
+  if (source.paymentMode && !PAYMENT_MODES.includes(source.paymentMode)) {
+    return `Payment Mode must be one of: ${PAYMENT_MODES.join(', ')}.`;
+  }
+  if (source.paymentStatus && !PAYMENT_STATUSES.includes(source.paymentStatus)) {
+    return `Payment Status must be one of: ${PAYMENT_STATUSES.join(', ')}.`;
+  }
+  if (source.paymentDate && !/^\d{2}\/\d{2}\/\d{4}$/.test(String(source.paymentDate).trim())) {
+    return 'Payment Date must use DD/MM/YYYY format.';
+  }
+  return null;
+}
+
+function normalizePaymentUpdate(source) {
+  const result = {};
+  if (source.feesRs !== undefined && source.feesRs !== null && String(source.feesRs).trim() !== '') {
+    result.feesRs = Number(source.feesRs);
+  }
+  if (source.paymentMode !== undefined) result.paymentMode = source.paymentMode;
+  if (source.paymentStatus !== undefined) result.paymentStatus = source.paymentStatus;
+  if (source.paymentDate !== undefined) result.paymentDate = String(source.paymentDate || '').trim();
+  return result;
+}
+
 const clientSchema = new mongoose.Schema({
   id: { type: Number, required: true, unique: true, index: true },
   name: String, phone: String, email: String, panGst: String, pangst: String,
@@ -61,8 +106,15 @@ const clientSchema = new mongoose.Schema({
   bankGuaranteeNo: String, bgAmount: String, bgExpiryDate: String, maitriId: String, maitriPassword: String, psiEcNumber: String,
   gstIpsClaim: String, interestClaim: String, powerTariffClaim: String, pmfmeId: String, pmfmePassword: String, cmegpPmegpId: String, cmegpPmegpPassword: String, status: String,
   serviceType: String, service: String,
-  dueDate: String, amount: { type: Number, default: 0 }, paymentStatus: String,
-  notes: String, sentLogs: { type: [mongoose.Schema.Types.Mixed], default: [] }
+  dueDate: String, amount: { type: Number, default: 0 },
+  feesRs: { type: Number, default: 0, min: 0 },
+  paymentMode: { type: String, default: '' },
+  paymentStatus: { type: String, default: 'Pending' },
+  paymentDate: { type: String, default: '' },
+  paymentHistory: { type: [paymentHistoryEntrySchema], default: [] },
+  notes: String, sentLogs: { type: [mongoose.Schema.Types.Mixed], default: [] },
+  isDeleted: { type: Boolean, default: false, index: true },
+  deletedAt: { type: Date, default: null }
 }, schemaOptions);
 const fssaiSchema = new mongoose.Schema({
   id: { type: Number, required: true, unique: true, index: true },
@@ -70,7 +122,15 @@ const fssaiSchema = new mongoose.Schema({
   emailId: String, emailPassword: String,
   oldFssaiUserId: String, licenseNoUserId: String, userId: String, password: String, mobNo: String,
   issueDate: String, validDate: String, validUpto: String, renewalDate: String,
-  registrationType: String, village: String, taluka: String, district: String, addedDate: String
+  registrationType: String, village: String, taluka: String, district: String, addedDate: String,
+  feesRs: { type: Number, default: 0, min: 0 },
+  paymentMode: { type: String, default: '' },
+  paymentStatus: { type: String, default: 'Pending' },
+  paymentDate: { type: String, default: '' },
+  paymentHistory: { type: [paymentHistoryEntrySchema], default: [] },
+  notes: { type: String, default: '' },
+  isDeleted: { type: Boolean, default: false, index: true },
+  deletedAt: { type: Date, default: null }
 }, schemaOptions);
 const whatsappLogSchema = new mongoose.Schema({
   id: { type: Number, required: true, unique: true, index: true },
@@ -111,10 +171,11 @@ const MODULE_SEED = [
 ];
 const keyFor = value => value.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '');
 const isSensitive = column => /USER ID|PASSWORD/i.test(column);
-const fieldType = column => /DATE|VALIDITY/i.test(column) ? 'date' : /EMAIL/i.test(column) ? 'email' : /MOBILE|PHONE/i.test(column) ? 'phone' : /AMOUNT/i.test(column) ? 'number' : isSensitive(column) ? 'password' : 'text';
+const fieldType = column => /OTHER|NOTES|REMARKS/i.test(column) ? 'textarea' : /DATE|VALIDITY/i.test(column) ? 'date' : /EMAIL/i.test(column) ? 'email' : /MOBILE|PHONE/i.test(column) ? 'phone' : /AMOUNT/i.test(column) ? 'number' : isSensitive(column) ? 'password' : 'text';
 const moduleSchema = new mongoose.Schema({ key: { type: String, unique: true }, name: String, group: String, description: String, icon: String, isSystemProtected: { type: Boolean, default: true }, isArchived: { type: Boolean, default: false } }, schemaOptions);
 const fieldSchema = new mongoose.Schema({ moduleId: mongoose.Schema.Types.ObjectId, fieldKey: String, excelColumnName: String, label: String, type: String, placeholder: String, required: Boolean, options: [String], order: Number, enabled: { type: Boolean, default: true }, isSensitive: Boolean }, schemaOptions);
-const recordSchema = new mongoose.Schema({ recordId: { type: String, unique: true, index: true }, clientId: Number, moduleId: mongoose.Schema.Types.ObjectId, values: mongoose.Schema.Types.Mixed, rawExcelData: mongoose.Schema.Types.Mixed, credentialsEncrypted: mongoose.Schema.Types.Mixed, computedStatus: String, archived: { type: Boolean, default: false }, auditMeta: mongoose.Schema.Types.Mixed }, { ...schemaOptions, timestamps: true });
+const recordSchema = new mongoose.Schema({ recordId: { type: String, unique: true, index: true }, clientId: Number, moduleId: mongoose.Schema.Types.ObjectId, values: mongoose.Schema.Types.Mixed, rawExcelData: mongoose.Schema.Types.Mixed, credentialsEncrypted: mongoose.Schema.Types.Mixed, computedStatus: String, archived: { type: Boolean, default: false }, isDeleted: { type: Boolean, default: false, index: true }, deletedAt: { type: Date, default: null }, feesRs: { type: Number, default: 0, min: 0 }, paymentMode: { type: String, default: '' }, paymentStatus: { type: String, default: 'Pending' }, paymentDate: { type: String, default: '' }, paymentHistory: { type: [paymentHistoryEntrySchema], default: [] }, auditMeta: mongoose.Schema.Types.Mixed }, { ...schemaOptions, timestamps: true });
+const notDeletedFilter = { isDeleted: { $ne: true } };
 const renewalSchema = new mongoose.Schema({ recordId: String, previousValidDate: String, renewalDate: String, notes: String }, { ...schemaOptions, timestamps: true });
 const notificationSchema = new mongoose.Schema({ recordId: String, threshold: String, channel: String, status: String, message: String }, { ...schemaOptions, timestamps: true });
 const activitySchema = new mongoose.Schema({ action: String, entity: String, entityId: String, actor: String, meta: mongoose.Schema.Types.Mixed }, { ...schemaOptions, timestamps: true });
@@ -144,7 +205,7 @@ const fieldOverrides = {
 };
 const moduleKeyAliases = { fssai_certificates: 'fssai', factory_license_list: 'factory_list', gst_list: 'gst', gst_it_pt_claim: 'gst_it_pt', midc_list: 'midc', annsaheb_patil_mahamandal: 'annasaheb_patil', obc_mahamandal: 'obc', vjnt_mahamandal: 'vjnt' };
 async function queueExpiryNotifications(record, values) { const date = Object.entries(values).find(([key]) => /VALID DATE|VALIDITY/i.test(key))?.[1]; if (!date) return; const parsed = parseDateValue(date); if (!parsed || Number.isNaN(parsed.getTime())) return; const days = Math.ceil((parsed.setHours(0,0,0,0) - new Date().setHours(0,0,0,0)) / 86400000); const threshold = days < 0 ? 'expired' : String(days); if (!['30', '15', '7', '1', 'expired'].includes(threshold)) return; for (const channel of ['email', 'whatsapp']) await Notification.updateOne({ recordId: record.recordId, threshold, channel }, { $setOnInsert: { recordId: record.recordId, threshold, channel, status: 'pending', message: `${record.computedStatus} licence alert` } }, { upsert: true }); }
-async function seedModules() { for (const [group, name, source] of MODULE_SEED) { const key = moduleKeyAliases[keyFor(name)] || keyFor(name); const module = await LicenceModule.findOneAndUpdate({ key }, { $set: { name, group, description: `${name} register`, isArchived: false }, $setOnInsert: { key, icon: 'FileSpreadsheet', isSystemProtected: true } }, { upsert: true, returnDocument: 'after' }); const columns = source.split('|'); for (const [order, excelColumnName] of columns.entries()) { const override = fieldOverrides[key]?.[excelColumnName] || {}; await CustomFieldDefinition.findOneAndUpdate({ moduleId: module._id, excelColumnName }, { $set: { moduleId: module._id, fieldKey: keyFor(excelColumnName), excelColumnName, label: excelColumnName, type: override.type || fieldType(excelColumnName), required: false, options: override.options || [], order, enabled: true, isSensitive: isSensitive(excelColumnName) } }, { upsert: true }); } await CustomFieldDefinition.updateMany({ moduleId: module._id, excelColumnName: { $nin: columns } }, { $set: { enabled: false } }); } }
+async function seedModules() { for (const [group, name, source] of MODULE_SEED) { const key = moduleKeyAliases[keyFor(name)] || keyFor(name); const module = await LicenceModule.findOneAndUpdate({ key }, { $set: { name, group, description: `${name} register`, isArchived: false }, $setOnInsert: { key, icon: 'FileSpreadsheet', isSystemProtected: true } }, { upsert: true, returnDocument: 'after' }); const baseColumns = source.split('|'); const columns = baseColumns.some(col => /OTHER|NOTES/i.test(col)) ? baseColumns : [...baseColumns, 'OTHER / NOTES']; for (const [order, excelColumnName] of columns.entries()) { const override = fieldOverrides[key]?.[excelColumnName] || {}; await CustomFieldDefinition.findOneAndUpdate({ moduleId: module._id, excelColumnName }, { $set: { moduleId: module._id, fieldKey: keyFor(excelColumnName), excelColumnName, label: excelColumnName, type: override.type || fieldType(excelColumnName), placeholder: /OTHER|NOTES/i.test(excelColumnName) ? 'Add any additional notes (optional)' : '', required: false, options: override.options || [], order, enabled: true, isSensitive: isSensitive(excelColumnName) } }, { upsert: true }); } await CustomFieldDefinition.updateMany({ moduleId: module._id, excelColumnName: { $nin: columns } }, { $set: { enabled: false } }); } }
 
 function getWhatsAppRecipient(phone) {
   const digits = String(phone || '').replace(/\D/g, '');
@@ -207,7 +268,7 @@ app.post('/api/login', (req, res) => {
 // ================= CLIENT MANAGEMENT APIs =================
 app.get('/api/clients', async (req, res, next) => {
   try {
-    const clients = await Client.find().sort({ id: 1 }).lean();
+    const clients = await Client.find(notDeletedFilter).sort({ id: 1 }).lean();
     res.json({ success: true, count: clients.length, data: clients });
   } catch (error) { next(error); }
 });
@@ -219,10 +280,18 @@ app.post('/api/clients', async (req, res, next) => {
     const missingField = requiredFields.find(field => !String(clientData[field] || '').trim());
     if (missingField) return res.status(400).json({ success: false, message: `${missingField} is required.` });
     if (!/^\d{10}$/.test(String(clientData.mobileNo).replace(/\s|-/g, ''))) return res.status(400).json({ success: false, message: 'Mobile number must be exactly 10 digits.' });
+    const paymentError = paymentValidationError(clientData);
+    if (paymentError) return res.status(400).json({ success: false, message: paymentError });
+    const feesValue = clientData.feesRs !== undefined && clientData.feesRs !== '' ? Number(clientData.feesRs) : parseFloat(clientData.amount || 0);
     const newClient = await Client.create({
       ...clientData,
       id: submittedId ? Number(submittedId) : Date.now(),
-      amount: parseFloat(clientData.amount || 0),
+      amount: feesValue,
+      feesRs: feesValue,
+      paymentMode: clientData.paymentMode || '',
+      paymentStatus: clientData.paymentStatus || 'Pending',
+      paymentDate: clientData.paymentDate || '',
+      paymentHistory: Array.isArray(clientData.paymentHistory) ? clientData.paymentHistory : [],
       sentLogs: []
     });
     res.status(201).json({ success: true, message: 'Client added successfully', data: newClient.toObject() });
@@ -236,7 +305,11 @@ app.put('/api/clients/:id', async (req, res, next) => {
   const missingField = requiredFields.find(field => !String(req.body[field] || '').trim());
   if (missingField) return res.status(400).json({ success: false, message: `${missingField} is required.` });
   if (!/^\d{10}$/.test(String(req.body.mobileNo).replace(/\s|-/g, ''))) return res.status(400).json({ success: false, message: 'Mobile number must be exactly 10 digits.' });
-  const client = await Client.findOneAndUpdate({ id: clientId }, req.body, { returnDocument: 'after', runValidators: true }).lean();
+  const paymentError = paymentValidationError(req.body);
+  if (paymentError) return res.status(400).json({ success: false, message: paymentError });
+  const updateData = { ...req.body, ...normalizePaymentUpdate(req.body) };
+  if (updateData.feesRs !== undefined) updateData.amount = updateData.feesRs;
+  const client = await Client.findOneAndUpdate({ id: clientId }, updateData, { returnDocument: 'after', runValidators: true }).lean();
   if (client) {
     return res.json({ success: true, message: 'Client updated', data: client });
   }
@@ -247,16 +320,21 @@ app.put('/api/clients/:id', async (req, res, next) => {
 app.delete('/api/clients/:id', async (req, res, next) => {
   try {
   const clientId = parseInt(req.params.id);
-  const client = await Client.findOneAndDelete({ id: clientId });
+  const client = await Client.findOneAndUpdate(
+    { id: clientId, ...notDeletedFilter },
+    { $set: { isDeleted: true, deletedAt: new Date() } },
+    { returnDocument: 'after' }
+  );
   if (!client) return res.status(404).json({ success: false, message: 'Client not found' });
-  res.json({ success: true, message: 'Client deleted successfully' });
+  await audit('soft-delete', 'client', clientId);
+  res.json({ success: true, message: 'Client moved to Recycle Bin' });
   } catch (error) { next(error); }
 });
 
 // ================= FSSAI LICENSE APIs =================
 app.get('/api/fssai', async (req, res, next) => {
   try {
-    const fssaiRecords = await FssaiRecord.find().sort({ addedDate: -1, id: -1 }).lean();
+    const fssaiRecords = await FssaiRecord.find(notDeletedFilter).sort({ addedDate: -1, id: -1 }).lean();
     res.json({ success: true, count: fssaiRecords.length, data: fssaiRecords });
   } catch (error) { next(error); }
 });
@@ -264,10 +342,14 @@ app.get('/api/fssai', async (req, res, next) => {
 app.post('/api/fssai', async (req, res, next) => {
   try {
   const { id: submittedId, ...fssaiData } = req.body;
+  const paymentError = paymentValidationError(fssaiData);
+  if (paymentError) return res.status(400).json({ success: false, message: paymentError });
   const newRecord = await FssaiRecord.create({
     ...fssaiData,
+    ...normalizePaymentUpdate(fssaiData),
     id: submittedId ? Number(submittedId) : Date.now(),
-    addedDate: fssaiData.addedDate || new Date().toISOString().split('T')[0]
+    addedDate: fssaiData.addedDate || new Date().toISOString().split('T')[0],
+    paymentHistory: Array.isArray(fssaiData.paymentHistory) ? fssaiData.paymentHistory : []
   });
   res.status(201).json({ success: true, message: 'FSSAI License record saved', data: newRecord.toObject() });
   } catch (error) { next(error); }
@@ -276,7 +358,10 @@ app.post('/api/fssai', async (req, res, next) => {
 app.put('/api/fssai/:id', async (req, res, next) => {
   try {
   const id = parseInt(req.params.id);
-  const record = await FssaiRecord.findOneAndUpdate({ id }, req.body, { returnDocument: 'after', runValidators: true }).lean();
+  const paymentError = paymentValidationError(req.body);
+  if (paymentError) return res.status(400).json({ success: false, message: paymentError });
+  const updateData = { ...req.body, ...normalizePaymentUpdate(req.body) };
+  const record = await FssaiRecord.findOneAndUpdate({ id }, updateData, { returnDocument: 'after', runValidators: true }).lean();
   if (record) {
     return res.json({ success: true, message: 'FSSAI Record updated', data: record });
   }
@@ -287,9 +372,14 @@ app.put('/api/fssai/:id', async (req, res, next) => {
 app.delete('/api/fssai/:id', async (req, res, next) => {
   try {
   const id = parseInt(req.params.id);
-  const record = await FssaiRecord.findOneAndDelete({ id });
+  const record = await FssaiRecord.findOneAndUpdate(
+    { id, ...notDeletedFilter },
+    { $set: { isDeleted: true, deletedAt: new Date() } },
+    { returnDocument: 'after' }
+  );
   if (!record) return res.status(404).json({ success: false, message: 'Record not found' });
-  res.json({ success: true, message: 'FSSAI Record deleted' });
+  await audit('soft-delete', 'fssaiRecord', id);
+  res.json({ success: true, message: 'FSSAI Record moved to Recycle Bin' });
   } catch (error) { next(error); }
 });
 
@@ -342,7 +432,7 @@ app.get('/api/whatsapp/logs', async (req, res, next) => {
 app.get('/api/forms', async (req, res, next) => {
   try {
     const modules = await LicenceModule.find({ isArchived: req.query.archived === 'true' }).sort({ group: 1, name: 1 }).lean();
-    const counts = await LicenceRecord.aggregate([{ $match: { archived: false } }, { $group: { _id: '$moduleId', count: { $sum: 1 } } }]);
+    const counts = await LicenceRecord.aggregate([{ $match: { archived: false, ...notDeletedFilter } }, { $group: { _id: '$moduleId', count: { $sum: 1 } } }]);
     const countMap = new Map(counts.map(item => [String(item._id), item.count]));
     res.json({ success: true, data: modules.map(item => ({ ...item, recordCount: countMap.get(String(item._id)) || 0 })) });
   } catch (error) { next(error); }
@@ -353,7 +443,7 @@ app.get('/api/global-search', async (req, res, next) => {
     if (!query) return res.json({ success: true, data: [] });
     const pattern = new RegExp(query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
     const results = await LicenceRecord.aggregate([
-      { $match: { archived: false, $expr: { $anyElementTrue: { $map: { input: { $objectToArray: '$values' }, as: 'entry', in: { $regexMatch: { input: { $convert: { input: '$$entry.v', to: 'string', onError: '', onNull: '' } }, regex: pattern } } } } } } },
+      { $match: { archived: false, ...notDeletedFilter, $expr: { $anyElementTrue: { $map: { input: { $objectToArray: '$values' }, as: 'entry', in: { $regexMatch: { input: { $convert: { input: '$$entry.v', to: 'string', onError: '', onNull: '' } }, regex: pattern } } } } } } },
       { $lookup: { from: 'licencemodules', localField: 'moduleId', foreignField: '_id', as: 'module' } },
       { $unwind: '$module' },
       { $match: { 'module.group': { $in: ['A', 'B', 'C'] }, 'module.isArchived': false } },
@@ -366,12 +456,12 @@ app.get('/api/global-search', async (req, res, next) => {
 app.get('/api/all-records', async (req, res, next) => {
   try {
     const records = await LicenceRecord.aggregate([
-      { $match: { archived: false } },
+      { $match: { archived: false, ...notDeletedFilter } },
       { $lookup: { from: 'licencemodules', localField: 'moduleId', foreignField: '_id', as: 'module' } },
       { $unwind: '$module' },
       { $match: { 'module.isArchived': false } },
       { $sort: { updatedAt: -1 } },
-      { $project: { _id: 0, recordId: 1, values: 1, computedStatus: 1, updatedAt: 1, moduleKey: '$module.key', moduleName: '$module.name', group: '$module.group' } }
+      { $project: { _id: 0, recordId: 1, values: 1, computedStatus: 1, updatedAt: 1, feesRs: 1, paymentMode: 1, paymentStatus: 1, paymentDate: 1, paymentHistory: 1, moduleKey: '$module.key', moduleName: '$module.name', group: '$module.group' } }
     ]);
     res.json({ success: true, data: records });
   } catch (error) { next(error); }
@@ -383,7 +473,10 @@ app.post('/api/forms', async (req, res, next) => {
     const key = keyFor(name);
     if (await LicenceModule.exists({ key })) return res.status(409).json({ success: false, message: 'A form with this name already exists.' });
     const module = await LicenceModule.create({ key, name, group, description, isSystemProtected: false });
-    await CustomFieldDefinition.insertMany(fields.map((field, order) => ({ moduleId: module._id, fieldKey: field.fieldKey || keyFor(field.excelColumnName || field.label), excelColumnName: field.excelColumnName || field.label, label: field.label || field.excelColumnName, type: field.type || 'text', placeholder: field.placeholder || '', required: Boolean(field.required), options: Array.isArray(field.options) ? field.options : [], order, enabled: field.enabled !== false, isSensitive: Boolean(field.isSensitive) })));
+    const finalFields = fields.some(f => /OTHER|NOTES/i.test(f.excelColumnName || f.label || ''))
+      ? fields
+      : [...fields, { label: 'OTHER / NOTES', excelColumnName: 'OTHER / NOTES', type: 'textarea', placeholder: 'Add any additional notes (optional)', required: false, options: [], isSensitive: false }];
+    await CustomFieldDefinition.insertMany(finalFields.map((field, order) => ({ moduleId: module._id, fieldKey: field.fieldKey || keyFor(field.excelColumnName || field.label), excelColumnName: field.excelColumnName || field.label, label: field.label || field.excelColumnName, type: field.type || 'text', placeholder: field.placeholder || '', required: Boolean(field.required), options: Array.isArray(field.options) ? field.options : [], order, enabled: field.enabled !== false, isSensitive: Boolean(field.isSensitive) })));
     await audit('create', 'licenceModule', module._id);
     res.status(201).json({ success: true, data: module });
   } catch (error) { next(error); }
@@ -394,19 +487,256 @@ app.get('/api/forms/:key/schema', async (req, res, next) => {
 app.put('/api/forms/:key/archive', async (req, res, next) => { try { const module = await LicenceModule.findOneAndUpdate({ key: req.params.key }, { isArchived: true }, { returnDocument: 'after' }); if (!module) return res.status(404).json({ success: false, message: 'Form not found.' }); await audit('archive', 'licenceModule', module._id); res.json({ success: true, data: module }); } catch (error) { next(error); } });
 app.put('/api/forms/:key/restore', async (req, res, next) => { try { const module = await LicenceModule.findOneAndUpdate({ key: req.params.key }, { isArchived: false }, { returnDocument: 'after' }); if (!module) return res.status(404).json({ success: false, message: 'Form not found.' }); await audit('restore', 'licenceModule', module._id); res.json({ success: true, data: module }); } catch (error) { next(error); } });
 app.get('/api/forms/:key/records', async (req, res, next) => {
-  try { const module = await LicenceModule.findOne({ key: req.params.key }); if (!module) return res.status(404).json({ success: false, message: 'Form not found.' }); const fields = await CustomFieldDefinition.find({ moduleId: module._id }).sort({ order: 1 }).lean(); const query = { moduleId: module._id, archived: req.query.archived === 'true' }; if (req.query.status) query.computedStatus = req.query.status; if (req.query.q) query.$or = [{ 'values.FIRM NAME': new RegExp(req.query.q, 'i') }, { 'values.APPLICANT NAME': new RegExp(req.query.q, 'i') }]; const page = Math.max(Number(req.query.page) || 1, 1); const limit = Math.min(Number(req.query.limit) || 50, 200); const [records, total] = await Promise.all([LicenceRecord.find(query).sort({ updatedAt: -1 }).skip((page - 1) * limit).limit(limit), LicenceRecord.countDocuments(query)]); res.json({ success: true, data: records.map(r => publicRecord(r, fields)), total, page, limit }); } catch (error) { next(error); }
+  try { const module = await LicenceModule.findOne({ key: req.params.key }); if (!module) return res.status(404).json({ success: false, message: 'Form not found.' }); const fields = await CustomFieldDefinition.find({ moduleId: module._id }).sort({ order: 1 }).lean(); const query = { moduleId: module._id, archived: req.query.archived === 'true', ...notDeletedFilter }; if (req.query.status) query.computedStatus = req.query.status; if (req.query.q) query.$or = [{ 'values.FIRM NAME': new RegExp(req.query.q, 'i') }, { 'values.APPLICANT NAME': new RegExp(req.query.q, 'i') }]; const page = Math.max(Number(req.query.page) || 1, 1); const limit = Math.min(Number(req.query.limit) || 50, 200); const [records, total] = await Promise.all([LicenceRecord.find(query).sort({ updatedAt: -1 }).skip((page - 1) * limit).limit(limit), LicenceRecord.countDocuments(query)]); res.json({ success: true, data: records.map(r => publicRecord(r, fields)), total, page, limit }); } catch (error) { next(error); }
 });
 app.get('/api/forms/:key/records/:recordId/reveal/:fieldKey', async (req, res, next) => {
   try { const module = await LicenceModule.findOne({ key: req.params.key }); if (!module) return res.status(404).json({ success: false, message: 'Form not found.' }); const field = await CustomFieldDefinition.findOne({ moduleId: module._id, fieldKey: req.params.fieldKey, isSensitive: true }).lean(); if (!field) return res.status(404).json({ success: false, message: 'Protected field not found.' }); const record = await LicenceRecord.findOne({ recordId: req.params.recordId, moduleId: module._id }).lean(); const encrypted = record?.credentialsEncrypted?.[field.fieldKey]; if (!encrypted) return res.status(404).json({ success: false, message: 'No saved value for this field.' }); const value = decrypt(encrypted); await audit('reveal', 'licenceCredential', record.recordId, { module: module.key, field: field.fieldKey }); res.json({ success: true, data: { value } }); } catch (error) { next(error); }
 });
 app.post('/api/forms/:key/records', async (req, res, next) => {
-  try { const module = await LicenceModule.findOne({ key: req.params.key }); if (!module) return res.status(404).json({ success: false, message: 'Form not found.' }); const fields = await CustomFieldDefinition.find({ moduleId: module._id, enabled: true }).lean(); const values = req.body.values || req.body; const missing = fields.find(f => f.required && !String(values[f.excelColumnName] || '').trim()); if (missing) return res.status(400).json({ success: false, message: `${missing.label} is required.` }); const validationError = mobileValidationError(fields, values) || dateValidationError(fields, values); if (validationError) return res.status(400).json({ success: false, message: validationError }); const credentialsEncrypted = {}; fields.filter(f => f.isSensitive && values[f.excelColumnName]).forEach(f => { credentialsEncrypted[f.fieldKey] = encrypt(values[f.excelColumnName]); values[f.excelColumnName] = undefined; }); const record = await LicenceRecord.create({ recordId: crypto.randomUUID(), clientId: req.body.clientId || undefined, moduleId: module._id, values, rawExcelData: { ...values }, credentialsEncrypted, computedStatus: statusFor(values), auditMeta: { source: req.body.source || 'manual' } }); await queueExpiryNotifications(record, values); await audit('create', 'licenceRecord', record.recordId, { module: module.key }); res.status(201).json({ success: true, data: publicRecord(record, fields) }); } catch (error) { next(error); }
+  try {
+    const module = await LicenceModule.findOne({ key: req.params.key });
+    if (!module) return res.status(404).json({ success: false, message: 'Form not found.' });
+    const fields = await CustomFieldDefinition.find({ moduleId: module._id, enabled: true }).lean();
+    const values = req.body.values || req.body;
+    const missing = fields.find(f => f.required && !String(values[f.excelColumnName] || '').trim());
+    if (missing) return res.status(400).json({ success: false, message: `${missing.label} is required.` });
+    const validationError = mobileValidationError(fields, values) || dateValidationError(fields, values) || paymentValidationError(req.body);
+    if (validationError) return res.status(400).json({ success: false, message: validationError });
+    const credentialsEncrypted = {};
+    fields.filter(f => f.isSensitive && values[f.excelColumnName]).forEach(f => { credentialsEncrypted[f.fieldKey] = encrypt(values[f.excelColumnName]); values[f.excelColumnName] = undefined; });
+    const paymentFields = normalizePaymentUpdate(req.body);
+    const record = await LicenceRecord.create({
+      recordId: crypto.randomUUID(),
+      clientId: req.body.clientId || undefined,
+      moduleId: module._id,
+      values,
+      rawExcelData: { ...values },
+      credentialsEncrypted,
+      computedStatus: statusFor(values),
+      ...paymentFields,
+      paymentHistory: Array.isArray(req.body.paymentHistory) ? req.body.paymentHistory : [],
+      auditMeta: { source: req.body.source || 'manual' }
+    });
+    await queueExpiryNotifications(record, values);
+    await audit('create', 'licenceRecord', record.recordId, { module: module.key });
+    res.status(201).json({ success: true, data: publicRecord(record, fields) });
+  } catch (error) { next(error); }
 });
-app.put('/api/forms/:key/records/:recordId', async (req, res, next) => { try { const module = await LicenceModule.findOne({ key: req.params.key }); const fields = await CustomFieldDefinition.find({ moduleId: module?._id }).lean(); if (!module) return res.status(404).json({ success: false, message: 'Form not found.' }); const record = await LicenceRecord.findOne({ recordId: req.params.recordId, moduleId: module._id }); if (!record) return res.status(404).json({ success: false, message: 'Record not found.' }); const values = { ...(record.values || {}), ...(req.body.values || req.body) }; const validationError = mobileValidationError(fields, values) || dateValidationError(fields, values); if (validationError) return res.status(400).json({ success: false, message: validationError }); fields.filter(f => f.isSensitive).forEach(f => { const nextValue = (req.body.values || req.body)[f.excelColumnName]; if (nextValue && nextValue !== '••••••••') { record.credentialsEncrypted[f.fieldKey] = encrypt(nextValue); values[f.excelColumnName] = undefined; } }); record.values = values; record.rawExcelData = { ...values }; record.computedStatus = statusFor(values); record.clientId = req.body.clientId ?? record.clientId; await record.save(); await audit('update', 'licenceRecord', record.recordId); res.json({ success: true, data: publicRecord(record, fields) }); } catch (error) { next(error); } });
+app.put('/api/forms/:key/records/:recordId', async (req, res, next) => {
+  try {
+    const module = await LicenceModule.findOne({ key: req.params.key });
+    const fields = await CustomFieldDefinition.find({ moduleId: module?._id }).lean();
+    if (!module) return res.status(404).json({ success: false, message: 'Form not found.' });
+    const record = await LicenceRecord.findOne({ recordId: req.params.recordId, moduleId: module._id });
+    if (!record) return res.status(404).json({ success: false, message: 'Record not found.' });
+    const values = { ...(record.values || {}), ...(req.body.values || req.body) };
+    const validationError = mobileValidationError(fields, values) || dateValidationError(fields, values) || paymentValidationError(req.body);
+    if (validationError) return res.status(400).json({ success: false, message: validationError });
+    record.credentialsEncrypted = record.credentialsEncrypted || {};
+    let credentialsChanged = false;
+    fields.filter(f => f.isSensitive).forEach(f => {
+      const nextValue = (req.body.values || req.body)[f.excelColumnName];
+      if (nextValue && nextValue !== '••••••••') {
+        record.credentialsEncrypted[f.fieldKey] = encrypt(nextValue);
+        values[f.excelColumnName] = undefined;
+        credentialsChanged = true;
+      }
+    });
+    if (credentialsChanged) record.markModified('credentialsEncrypted');
+    record.values = values;
+    record.rawExcelData = { ...values };
+    record.computedStatus = statusFor(values);
+    record.clientId = req.body.clientId ?? record.clientId;
+    const paymentFields = normalizePaymentUpdate(req.body);
+    Object.assign(record, paymentFields);
+    await record.save();
+    await audit('update', 'licenceRecord', record.recordId);
+    res.json({ success: true, data: publicRecord(record, fields) });
+  } catch (error) { next(error); }
+});
 app.put('/api/forms/:key/records/:recordId/:action', async (req, res, next) => { try { if (!['archive', 'restore'].includes(req.params.action)) return res.status(400).json({ success: false, message: 'Action must be archive or restore.' }); const record = await LicenceRecord.findOneAndUpdate({ recordId: req.params.recordId }, { archived: req.params.action === 'archive' }, { returnDocument: 'after' }); if (!record) return res.status(404).json({ success: false, message: 'Record not found.' }); await audit(req.params.action, 'licenceRecord', record.recordId); res.json({ success: true, data: record }); } catch (error) { next(error); } });
-app.delete('/api/forms/:key/records/:recordId', async (req, res, next) => { try { const module = await LicenceModule.findOne({ key: req.params.key }); if (!module) return res.status(404).json({ success: false, message: 'Form not found.' }); const record = await LicenceRecord.findOneAndDelete({ recordId: req.params.recordId, moduleId: module._id }); if (!record) return res.status(404).json({ success: false, message: 'Record not found.' }); await audit('delete', 'licenceRecord', record.recordId, { module: module.key }); res.json({ success: true, message: 'Record permanently deleted.' }); } catch (error) { next(error); } });
+app.delete('/api/forms/:key/records/:recordId', async (req, res, next) => {
+  try {
+    const module = await LicenceModule.findOne({ key: req.params.key });
+    if (!module) return res.status(404).json({ success: false, message: 'Form not found.' });
+    const record = await LicenceRecord.findOneAndUpdate(
+      { recordId: req.params.recordId, moduleId: module._id, ...notDeletedFilter },
+      { $set: { isDeleted: true, deletedAt: new Date() } },
+      { returnDocument: 'after' }
+    );
+    if (!record) return res.status(404).json({ success: false, message: 'Record not found.' });
+    await audit('soft-delete', 'licenceRecord', record.recordId, { module: module.key });
+    res.json({ success: true, message: 'Record moved to Recycle Bin.' });
+  } catch (error) { next(error); }
+});
+
+// ================= PAYMENT HISTORY APIs =================
+app.post('/api/payments/:entityType/:id/history', async (req, res, next) => {
+  try {
+    const { entityType, id } = req.params;
+    const validationError = paymentValidationError(req.body, { requireFees: true });
+    if (validationError) return res.status(400).json({ success: false, message: validationError });
+    if (!PAYMENT_MODES.includes(req.body.paymentMode)) {
+      return res.status(400).json({ success: false, message: 'Payment Mode is required.' });
+    }
+    if (!PAYMENT_STATUSES.includes(req.body.paymentStatus)) {
+      return res.status(400).json({ success: false, message: 'Payment Status is required.' });
+    }
+    const entry = {
+      entryId: crypto.randomUUID(),
+      feesRs: Number(req.body.feesRs),
+      paymentMode: req.body.paymentMode,
+      paymentStatus: req.body.paymentStatus,
+      paymentDate: String(req.body.paymentDate || '').trim(),
+      createdAt: new Date()
+    };
+    const update = {
+      $push: { paymentHistory: { $each: [entry], $position: 0 } },
+      $set: {
+        feesRs: entry.feesRs,
+        paymentMode: entry.paymentMode,
+        paymentStatus: entry.paymentStatus,
+        paymentDate: entry.paymentDate,
+        ...(entityType === 'client' ? { amount: entry.feesRs } : {})
+      }
+    };
+    let updated = null;
+    if (entityType === 'client') {
+      updated = await Client.findOneAndUpdate({ id: Number(id), ...notDeletedFilter }, update, { returnDocument: 'after' }).lean();
+    } else if (entityType === 'fssai') {
+      updated = await FssaiRecord.findOneAndUpdate({ id: Number(id), ...notDeletedFilter }, update, { returnDocument: 'after' }).lean();
+    } else if (entityType === 'licence') {
+      const record = await LicenceRecord.findOneAndUpdate({ recordId: id, ...notDeletedFilter }, update, { returnDocument: 'after' });
+      if (record) {
+        const fields = await CustomFieldDefinition.find({ moduleId: record.moduleId }).lean();
+        updated = publicRecord(record, fields);
+      }
+    } else {
+      return res.status(400).json({ success: false, message: 'Invalid entity type.' });
+    }
+    if (!updated) return res.status(404).json({ success: false, message: 'Record not found.' });
+    await audit('add-payment', entityType, id, { feesRs: entry.feesRs, paymentStatus: entry.paymentStatus });
+    res.status(201).json({ success: true, message: 'Payment entry added.', entry, data: updated });
+  } catch (error) { next(error); }
+});
+
+app.delete('/api/payments/:entityType/:id/history/:entryId', async (req, res, next) => {
+  try {
+    const { entityType, id, entryId } = req.params;
+    const pullUpdate = { $pull: { paymentHistory: { entryId } } };
+    let updated = null;
+    if (entityType === 'client') {
+      updated = await Client.findOneAndUpdate({ id: Number(id), ...notDeletedFilter }, pullUpdate, { returnDocument: 'after' }).lean();
+    } else if (entityType === 'fssai') {
+      updated = await FssaiRecord.findOneAndUpdate({ id: Number(id), ...notDeletedFilter }, pullUpdate, { returnDocument: 'after' }).lean();
+    } else if (entityType === 'licence') {
+      const record = await LicenceRecord.findOneAndUpdate({ recordId: id, ...notDeletedFilter }, pullUpdate, { returnDocument: 'after' });
+      if (record) {
+        const fields = await CustomFieldDefinition.find({ moduleId: record.moduleId }).lean();
+        updated = publicRecord(record, fields);
+      }
+    } else {
+      return res.status(400).json({ success: false, message: 'Invalid entity type.' });
+    }
+    if (!updated) return res.status(404).json({ success: false, message: 'Record not found.' });
+    await audit('delete-payment', entityType, id, { entryId });
+    res.json({ success: true, message: 'Payment entry deleted.', data: updated });
+  } catch (error) { next(error); }
+});
+
+// ================= RECYCLE BIN APIs =================
+app.get('/api/recycle-bin', async (req, res, next) => {
+  try {
+    const [deletedClients, deletedFssai, deletedLicences] = await Promise.all([
+      Client.find({ isDeleted: true }).sort({ deletedAt: -1 }).lean(),
+      FssaiRecord.find({ isDeleted: true }).sort({ deletedAt: -1 }).lean(),
+      LicenceRecord.aggregate([
+        { $match: { isDeleted: true } },
+        { $lookup: { from: 'licencemodules', localField: 'moduleId', foreignField: '_id', as: 'module' } },
+        { $unwind: { path: '$module', preserveNullAndEmptyArrays: true } },
+        { $sort: { deletedAt: -1 } },
+        { $project: { _id: 0, recordId: 1, values: 1, deletedAt: 1, moduleKey: '$module.key', moduleName: '$module.name', group: '$module.group' } }
+      ])
+    ]);
+
+    const items = [
+      ...deletedClients.map(c => ({
+        entityType: 'client',
+        id: String(c.id),
+        title: c.firmName || c.name || c.applicantName || 'Unnamed Client',
+        subtitle: c.applicantName || c.name || '—',
+        contact: c.mobileNo || c.phone || '—',
+        category: c.service || c.serviceType || 'Client Directory',
+        deletedAt: c.deletedAt
+      })),
+      ...deletedFssai.map(r => ({
+        entityType: 'fssai',
+        id: String(r.id),
+        title: r.firmName || 'Unnamed FSSAI Record',
+        subtitle: r.applicantName || r.licenseNoUserId || '—',
+        contact: r.mobNo || '—',
+        category: 'Group A · FSSAI CERTIFICATES',
+        deletedAt: r.deletedAt
+      })),
+      ...deletedLicences.map(r => {
+        const v = r.values || {};
+        return {
+          entityType: 'licence',
+          id: String(r.recordId),
+          moduleKey: r.moduleKey || '',
+          title: v['FIRM NAME'] || v['APPLICANT NAME'] || Object.values(v).find(Boolean) || 'Unnamed Record',
+          subtitle: v['APPLICANT NAME'] || '—',
+          contact: v['MOBILE NO.'] || '—',
+          category: r.moduleName ? `Group ${r.group || ''} · ${r.moduleName}` : 'Licence Register',
+          deletedAt: r.deletedAt
+        };
+      })
+    ].sort((a, b) => new Date(b.deletedAt || 0) - new Date(a.deletedAt || 0));
+
+    res.json({ success: true, count: items.length, data: items });
+  } catch (error) { next(error); }
+});
+
+app.put('/api/recycle-bin/:entityType/:id/restore', async (req, res, next) => {
+  try {
+    const { entityType, id } = req.params;
+    const update = { $set: { isDeleted: false, deletedAt: null } };
+    let restored = null;
+    if (entityType === 'client') {
+      restored = await Client.findOneAndUpdate({ id: Number(id), isDeleted: true }, update, { returnDocument: 'after' });
+    } else if (entityType === 'fssai') {
+      restored = await FssaiRecord.findOneAndUpdate({ id: Number(id), isDeleted: true }, update, { returnDocument: 'after' });
+    } else if (entityType === 'licence') {
+      restored = await LicenceRecord.findOneAndUpdate({ recordId: id, isDeleted: true }, update, { returnDocument: 'after' });
+    } else {
+      return res.status(400).json({ success: false, message: 'Invalid entity type.' });
+    }
+    if (!restored) return res.status(404).json({ success: false, message: 'Deleted record not found in Recycle Bin.' });
+    await audit('restore-deleted', entityType, id);
+    res.json({ success: true, message: 'Record restored successfully.' });
+  } catch (error) { next(error); }
+});
+
+app.delete('/api/recycle-bin/:entityType/:id/permanent', async (req, res, next) => {
+  try {
+    const { entityType, id } = req.params;
+    let deleted = null;
+    if (entityType === 'client') {
+      deleted = await Client.findOneAndDelete({ id: Number(id), isDeleted: true });
+    } else if (entityType === 'fssai') {
+      deleted = await FssaiRecord.findOneAndDelete({ id: Number(id), isDeleted: true });
+    } else if (entityType === 'licence') {
+      deleted = await LicenceRecord.findOneAndDelete({ recordId: id, isDeleted: true });
+    } else {
+      return res.status(400).json({ success: false, message: 'Invalid entity type.' });
+    }
+    if (!deleted) return res.status(404).json({ success: false, message: 'Deleted record not found in Recycle Bin.' });
+    await audit('permanent-delete', entityType, id);
+    res.json({ success: true, message: 'Record permanently deleted.' });
+  } catch (error) { next(error); }
+});
 app.post('/api/forms/:key/import', async (req, res, next) => { try { const module = await LicenceModule.findOne({ key: req.params.key }); if (!module || !Array.isArray(req.body.rows)) return res.status(400).json({ success: false, message: 'A valid form and rows are required.' }); const fields = await CustomFieldDefinition.find({ moduleId: module._id }).lean(); const results = []; for (const [index, row] of req.body.rows.entries()) { const duplicate = await LicenceRecord.exists({ moduleId: module._id, rawExcelData: row }); if (duplicate) { results.push({ row: index + 2, status: 'duplicate' }); continue; } const values = { ...row }, credentialsEncrypted = {}; fields.filter(f => f.isSensitive && values[f.excelColumnName]).forEach(f => { credentialsEncrypted[f.fieldKey] = encrypt(values[f.excelColumnName]); values[f.excelColumnName] = undefined; }); await LicenceRecord.create({ recordId: crypto.randomUUID(), moduleId: module._id, values, rawExcelData: row, credentialsEncrypted, computedStatus: statusFor(values), auditMeta: { source: 'excel-import' } }); results.push({ row: index + 2, status: 'imported' }); } await audit('create', 'excelImport', module.key, { results }); res.json({ success: true, results }); } catch (error) { next(error); } });
-app.get('/api/dashboard/licences', async (req, res, next) => { try { const [total, active, expired, expiring, distribution, activity] = await Promise.all([LicenceRecord.countDocuments({ archived: false }), LicenceRecord.countDocuments({ archived: false, computedStatus: 'ACTIVE' }), LicenceRecord.countDocuments({ archived: false, computedStatus: 'EXPIRED' }), LicenceRecord.countDocuments({ archived: false, computedStatus: 'EXPIRING' }), LicenceRecord.aggregate([{ $match: { archived: false } }, { $group: { _id: '$moduleId', count: { $sum: 1 } } }]), ActivityLog.find().sort({ createdAt: -1 }).limit(8).lean()]); res.json({ success: true, data: { total, active, expired, expiring, distribution, activity } }); } catch (error) { next(error); } });
+app.get('/api/dashboard/licences', async (req, res, next) => { try { const activeFilter = { archived: false, ...notDeletedFilter }; const [total, active, expired, expiring, distribution, activity] = await Promise.all([LicenceRecord.countDocuments(activeFilter), LicenceRecord.countDocuments({ ...activeFilter, computedStatus: 'ACTIVE' }), LicenceRecord.countDocuments({ ...activeFilter, computedStatus: 'EXPIRED' }), LicenceRecord.countDocuments({ ...activeFilter, computedStatus: 'EXPIRING' }), LicenceRecord.aggregate([{ $match: activeFilter }, { $group: { _id: '$moduleId', count: { $sum: 1 } } }]), ActivityLog.find().sort({ createdAt: -1 }).limit(8).lean()]); res.json({ success: true, data: { total, active, expired, expiring, distribution, activity } }); } catch (error) { next(error); } });
 app.get('/api/notifications', async (req, res, next) => { try { res.json({ success: true, data: await Notification.find({ status: { $ne: 'sent' } }).sort({ createdAt: -1 }).lean() }); } catch (error) { next(error); } });
 
 app.use((error, req, res, next) => {

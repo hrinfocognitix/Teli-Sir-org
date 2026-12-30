@@ -86,4 +86,14 @@ export const api = {
   deleteFormRecord: (key, recordId) => request(`/forms/${key}/records/${recordId}`, { method: 'DELETE' }),
   importFormRows: (key, rows) => request(`/forms/${key}/import`, { method: 'POST', body: JSON.stringify({ rows }) }),
   getLicenceDashboard: async () => (await request('/dashboard/licences')).data,
+  getRecycleBin: async () => (await request('/recycle-bin')).data,
+  restoreDeletedRecord: (entityType, id) => request(`/recycle-bin/${entityType}/${encodeURIComponent(id)}/restore`, { method: 'PUT' }),
+  permanentDeleteRecord: (entityType, id) => request(`/recycle-bin/${entityType}/${encodeURIComponent(id)}/permanent`, { method: 'DELETE' }),
+  addPaymentHistory: (entityType, id, entry) => request(`/payments/${entityType}/${encodeURIComponent(id)}/history`, {
+    method: 'POST',
+    body: JSON.stringify(entry),
+  }),
+  deletePaymentHistory: (entityType, id, entryId) => request(`/payments/${entityType}/${encodeURIComponent(id)}/history/${encodeURIComponent(entryId)}`, {
+    method: 'DELETE',
+  }),
 };

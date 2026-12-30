@@ -171,6 +171,229 @@ function DateInputDDMMYYYY({ name, value, defaultValue = '', onChange, required 
   );
 }
 
+const PAYMENT_MODES = ['GPay', 'PhonePe', 'Bank Transfer', 'Cash'];
+const PAYMENT_STATUSES = ['Paid', 'Pending', 'Overdue'];
+
+function PaymentFieldsSection({ payment, onChange }) {
+  return (
+    <div className="rounded-2xl border border-emerald-200 bg-emerald-50/40 p-4 space-y-3">
+      <div className="flex items-center gap-2">
+        <IndianRupee className="h-4 w-4 text-emerald-700" />
+        <h4 className="text-xs font-bold uppercase tracking-wider text-emerald-900">Payment Details</h4>
+      </div>
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
+        <div>
+          <label className="block font-bold text-slate-700 mb-1">Fees (Rs.) *</label>
+          <input
+            type="number"
+            min="0"
+            step="any"
+            required
+            value={payment.feesRs}
+            onChange={(e) => onChange({ ...payment, feesRs: e.target.value })}
+            placeholder="0"
+            className="w-full px-3 py-2 border border-slate-300 bg-white rounded-xl focus:ring-2 focus:ring-emerald-500 focus:outline-none"
+          />
+        </div>
+        <div>
+          <label className="block font-bold text-slate-700 mb-1">Payment Mode</label>
+          <select
+            value={payment.paymentMode}
+            onChange={(e) => onChange({ ...payment, paymentMode: e.target.value })}
+            className="w-full px-3 py-2 border border-slate-300 bg-white rounded-xl focus:ring-2 focus:ring-emerald-500 focus:outline-none"
+          >
+            <option value="">Select mode…</option>
+            {PAYMENT_MODES.map(mode => (
+              <option key={mode} value={mode}>{mode}</option>
+            ))}
+          </select>
+        </div>
+        <div>
+          <label className="block font-bold text-slate-700 mb-1">Payment Status</label>
+          <select
+            value={payment.paymentStatus}
+            onChange={(e) => onChange({ ...payment, paymentStatus: e.target.value })}
+            className="w-full px-3 py-2 border border-slate-300 bg-white rounded-xl focus:ring-2 focus:ring-emerald-500 focus:outline-none"
+          >
+            {PAYMENT_STATUSES.map(statusOption => (
+              <option key={statusOption} value={statusOption}>{statusOption}</option>
+            ))}
+          </select>
+        </div>
+        <div>
+          <label className="block font-bold text-slate-700 mb-1">Payment Date (DD/MM/YYYY)</label>
+          <DateInputDDMMYYYY
+            value={payment.paymentDate}
+            onChange={(val) => onChange({ ...payment, paymentDate: val })}
+            className="w-full px-3 py-2 border border-slate-300 bg-white rounded-xl focus:ring-2 focus:ring-emerald-500 focus:outline-none"
+          />
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function PaymentHistorySection({ entityType, recordId, history = [], onUpdated, notify }) {
+  const [entry, setEntry] = useState({ feesRs: '', paymentMode: 'GPay', paymentStatus: 'Paid', paymentDate: '' });
+  const [submitting, setSubmitting] = useState(false);
+
+  const handleAddEntry = async () => {
+    const parsedFees = Number(entry.feesRs);
+    if (entry.feesRs === '' || !Number.isFinite(parsedFees) || parsedFees < 0) {
+      return notify?.('Enter a valid non-negative Fees (Rs.) amount.', 'error');
+    }
+    if (!entry.paymentMode) {
+      return notify?.('Select a Payment Mode.', 'error');
+    }
+    if (entry.paymentDate && !/^\d{2}\/\d{2}\/\d{4}$/.test(entry.paymentDate.trim())) {
+      return notify?.('Payment Date must use DD/MM/YYYY format.', 'error');
+    }
+    setSubmitting(true);
+    try {
+      const result = await api.addPaymentHistory(entityType, recordId, {
+        feesRs: parsedFees,
+        paymentMode: entry.paymentMode,
+        paymentStatus: entry.paymentStatus,
+        paymentDate: entry.paymentDate.trim()
+      });
+      onUpdated?.(result.data);
+      setEntry({ feesRs: '', paymentMode: 'GPay', paymentStatus: 'Paid', paymentDate: '' });
+      notify?.('Payment history entry added', 'success');
+    } catch (error) {
+      notify?.(error.message || 'Could not add payment entry.', 'error');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleDeleteEntry = async (entryId) => {
+    if (!window.confirm('Delete this payment history entry?')) return;
+    try {
+      const result = await api.deletePaymentHistory(entityType, recordId, entryId);
+      onUpdated?.(result.data);
+      notify?.('Payment history entry deleted', 'info');
+    } catch (error) {
+      notify?.(error.message || 'Could not delete payment entry.', 'error');
+    }
+  };
+
+  return (
+    <div className="rounded-2xl border border-slate-200 bg-slate-50 p-4 space-y-3">
+      <div className="flex items-center justify-between">
+        <h4 className="text-xs font-bold uppercase tracking-wider text-slate-800">Payment History ({history.length})</h4>
+      </div>
+
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2 items-end text-xs">
+        <div>
+          <label className="block text-[10px] font-bold text-slate-500 mb-1">Fees (Rs.) *</label>
+          <input
+            type="number"
+            min="0"
+            step="any"
+            value={entry.feesRs}
+            onChange={(e) => setEntry({ ...entry, feesRs: e.target.value })}
+            placeholder="Amount"
+            className="w-full px-2.5 py-2 border border-slate-300 bg-white rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500"
+          />
+        </div>
+        <div>
+          <label className="block text-[10px] font-bold text-slate-500 mb-1">Mode</label>
+          <select
+            value={entry.paymentMode}
+            onChange={(e) => setEntry({ ...entry, paymentMode: e.target.value })}
+            className="w-full px-2.5 py-2 border border-slate-300 bg-white rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500"
+          >
+            {PAYMENT_MODES.map(mode => (
+              <option key={mode} value={mode}>{mode}</option>
+            ))}
+          </select>
+        </div>
+        <div>
+          <label className="block text-[10px] font-bold text-slate-500 mb-1">Status</label>
+          <select
+            value={entry.paymentStatus}
+            onChange={(e) => setEntry({ ...entry, paymentStatus: e.target.value })}
+            className="w-full px-2.5 py-2 border border-slate-300 bg-white rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500"
+          >
+            {PAYMENT_STATUSES.map(statusOption => (
+              <option key={statusOption} value={statusOption}>{statusOption}</option>
+            ))}
+          </select>
+        </div>
+        <div>
+          <label className="block text-[10px] font-bold text-slate-500 mb-1">Payment Date</label>
+          <DateInputDDMMYYYY
+            value={entry.paymentDate}
+            onChange={(val) => setEntry({ ...entry, paymentDate: val })}
+            className="w-full px-2.5 py-2 border border-slate-300 bg-white rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500"
+          />
+        </div>
+        <button
+          type="button"
+          disabled={submitting}
+          onClick={handleAddEntry}
+          className="rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 px-3 py-2 text-xs font-bold text-white"
+        >
+          {submitting ? 'Adding…' : '+ Add Payment'}
+        </button>
+      </div>
+
+      <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white">
+        <table className="w-full text-left text-[11px] border-collapse">
+          <thead>
+            <tr className="bg-slate-100 border-b border-slate-200 text-slate-600 uppercase font-bold">
+              <th className="py-2 px-3">Fees (Rs.)</th>
+              <th className="py-2 px-3">Mode</th>
+              <th className="py-2 px-3">Status</th>
+              <th className="py-2 px-3">Payment Date</th>
+              <th className="py-2 px-3">Added On</th>
+              <th className="py-2 px-3 text-right">Action</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-slate-100">
+            {history.map(item => (
+              <tr key={item.entryId} className="hover:bg-slate-50">
+                <td className="py-2 px-3 font-bold text-slate-900">₹{Number(item.feesRs || 0).toLocaleString('en-IN')}</td>
+                <td className="py-2 px-3 text-slate-700">{item.paymentMode}</td>
+                <td className="py-2 px-3">
+                  <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${
+                    item.paymentStatus === 'Paid'
+                      ? 'bg-emerald-100 text-emerald-800 border-emerald-200'
+                      : item.paymentStatus === 'Overdue'
+                      ? 'bg-red-100 text-red-800 border-red-200'
+                      : 'bg-amber-100 text-amber-800 border-amber-200'
+                  }`}>
+                    {item.paymentStatus}
+                  </span>
+                </td>
+                <td className="py-2 px-3 text-slate-700">{item.paymentDate || '—'}</td>
+                <td className="py-2 px-3 text-slate-400 font-mono">{item.createdAt ? new Date(item.createdAt).toLocaleDateString('en-IN') : '—'}</td>
+                <td className="py-2 px-3 text-right">
+                  <button
+                    type="button"
+                    onClick={() => handleDeleteEntry(item.entryId)}
+                    className="p-1 text-red-600 hover:bg-red-50 rounded-lg"
+                    title="Delete payment entry"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                  </button>
+                </td>
+              </tr>
+            ))}
+            {!history.length && (
+              <tr>
+                <td colSpan="6" className="py-4 px-3 text-center text-slate-400">
+                  No payment entries recorded yet.
+                </td>
+              </tr>
+            )}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+}
+
 // --- COLOR MATRIX & URGENCY LOGIC ---
 function calculateDueStatus(dueDateStr, paymentStatus) {
   if (paymentStatus === 'Paid') {
@@ -269,6 +492,9 @@ export default function App() {
   const [licenceModules, setLicenceModules] = useState([]);
   const [licenceDashboard, setLicenceDashboard] = useState(null);
   const [allLicenceRecords, setAllLicenceRecords] = useState([]);
+  const [recycleBin, setRecycleBin] = useState([]);
+  const [recycleBinQuery, setRecycleBinQuery] = useState('');
+  const [pendingPermanentDelete, setPendingPermanentDelete] = useState(null);
   const [clientListQuery, setClientListQuery] = useState('');
   const [clientGroupFilter, setClientGroupFilter] = useState('ALL');
 
@@ -334,11 +560,12 @@ export default function App() {
         return perModule.flat();
       }
     };
-    Promise.all([api.getForms(), api.getLicenceDashboard()])
-      .then(async ([modules, dashboard]) => {
+    Promise.all([api.getForms(), api.getLicenceDashboard(), api.getRecycleBin().catch(() => [])])
+      .then(async ([modules, dashboard, deletedItems]) => {
         if (!isCurrent) return;
         setLicenceModules(modules);
         setLicenceDashboard(dashboard);
+        setRecycleBin(Array.isArray(deletedItems) ? deletedItems : []);
         const allRecords = await loadAllRecords(modules);
         if (isCurrent) setAllLicenceRecords(allRecords);
       })
@@ -346,7 +573,7 @@ export default function App() {
         if (isCurrent) setToast({ message: `Could not load licence register: ${error.message}`, type: 'error' });
       });
     return () => { isCurrent = false; };
-  }, [isAuthenticated, activeTab === 'clients']);
+  }, [isAuthenticated, activeTab === 'clients' || activeTab === 'recycle-bin']);
 
   useEffect(() => {
     const query = searchQuery.trim().toLowerCase();
@@ -441,12 +668,70 @@ export default function App() {
     setEditingClient(null);
   };
 
+  const refreshRecycleBin = useCallback(async () => {
+    try {
+      const items = await api.getRecycleBin();
+      setRecycleBin(Array.isArray(items) ? items : []);
+    } catch {
+      // Keep existing Recycle Bin state if refresh fails temporarily.
+    }
+  }, []);
+
+  const refreshActiveRecords = useCallback(async () => {
+    try {
+      const [clientData, fssaiData, modules, dashboard, deletedItems] = await Promise.all([
+        api.getClients(),
+        api.getFssaiRecords(),
+        api.getForms(),
+        api.getLicenceDashboard(),
+        api.getRecycleBin().catch(() => [])
+      ]);
+      setClients(clientData);
+      setFssaiRecords(fssaiData);
+      setLicenceModules(modules);
+      setLicenceDashboard(dashboard);
+      setRecycleBin(Array.isArray(deletedItems) ? deletedItems : []);
+      try {
+        const allRecords = await api.getAllLicenceRecords();
+        setAllLicenceRecords(allRecords);
+      } catch {
+        // Ignore if /all-records is unavailable.
+      }
+    } catch (error) {
+      showToast(`Could not refresh records: ${error.message}`, 'error');
+    }
+  }, []);
+
+  const handleRestoreFromBin = async (item) => {
+    try {
+      await api.restoreDeletedRecord(item.entityType, item.id);
+      await refreshActiveRecords();
+      showToast(`${item.title} restored to active list`, 'success');
+    } catch (error) {
+      showToast(`Could not restore record: ${error.message}`, 'error');
+    }
+  };
+
+  const handleConfirmPermanentDelete = async () => {
+    if (!pendingPermanentDelete) return;
+    const item = pendingPermanentDelete;
+    setPendingPermanentDelete(null);
+    try {
+      await api.permanentDeleteRecord(item.entityType, item.id);
+      setRecycleBin(current => current.filter(entry => !(entry.entityType === item.entityType && entry.id === item.id)));
+      showToast(`${item.title} permanently deleted`, 'info');
+    } catch (error) {
+      showToast(`Could not permanently delete record: ${error.message}`, 'error');
+    }
+  };
+
   const handleDeleteClient = async (id) => {
-    if (window.confirm('Are you sure you want to delete this client record?')) {
+    if (window.confirm('Move this client record to the Recycle Bin?')) {
       try {
         await api.deleteClient(id);
         setClients(current => current.filter(client => client.id !== id));
-        showToast('Client record deleted', 'info');
+        await refreshRecycleBin();
+        showToast('Client record moved to Recycle Bin', 'info');
       } catch (error) {
         showToast(`Could not delete client: ${error.message}`, 'error');
       }
@@ -484,11 +769,12 @@ export default function App() {
   };
 
   const handleDeleteFssai = async (id) => {
-    if (window.confirm('Are you sure you want to delete this FSSAI record?')) {
+    if (window.confirm('Move this FSSAI record to the Recycle Bin?')) {
       try {
         await api.deleteFssaiRecord(id);
         setFssaiRecords(current => current.filter(record => record.id !== id));
-        showToast('FSSAI record deleted', 'info');
+        await refreshRecycleBin();
+        showToast('FSSAI record moved to Recycle Bin', 'info');
       } catch (error) {
         showToast(`Could not delete FSSAI record: ${error.message}`, 'error');
       }
@@ -668,7 +954,8 @@ export default function App() {
     fssai: 'FSSAI certificates',
     expiring: 'Urgent & due soon',
     payments: 'Payment tracker',
-    'whatsapp-log': 'WhatsApp activity'
+    'whatsapp-log': 'WhatsApp activity',
+    'recycle-bin': 'Recycle Bin'
   }[activeTab] || licenceModules.find(module => activeTab === `module:${module.key}`)?.name || 'Licence register';
 
 
@@ -883,6 +1170,19 @@ export default function App() {
               {whatsappLogs.length}
             </span>
           </button>
+
+          <button
+            onClick={() => setActiveTab('recycle-bin')}
+            className={`w-full px-5 py-3 flex items-center justify-between text-left transition ${activeTab === 'recycle-bin' ? 'bg-slate-800 text-amber-400 border-l-4 border-amber-400 font-bold' : 'text-slate-400 hover:bg-slate-800 hover:text-white'}`}
+          >
+            <div className="flex items-center gap-3">
+              <Trash2 className="w-4 h-4 text-rose-400" />
+              <span>Recycle Bin</span>
+            </div>
+            <span className="bg-rose-500/20 text-rose-300 font-mono px-2 py-0.5 rounded-full text-[10px]">
+              {recycleBin.length}
+            </span>
+          </button>
         </nav>
 
         <div className="p-4 border-t border-slate-800 flex items-center justify-between text-xs text-slate-400">
@@ -924,7 +1224,7 @@ export default function App() {
               <span className="hidden sm:inline">Trigger Reminders</span>
             </button>
 
-            {!activeTab.startsWith('module:') && activeTab !== 'fssai' && (
+            {!activeTab.startsWith('module:') && activeTab !== 'fssai' && activeTab !== 'recycle-bin' && (
               <>
                 <input ref={importInputRef} type="file" accept=".xlsx,.xls" onChange={handleExcelImport} className="hidden" />
                 <button
@@ -957,7 +1257,7 @@ export default function App() {
         {/* BODY VIEWS */}
         <main className="flex-1 space-y-6 overflow-y-auto p-4 sm:p-6 lg:p-8">
 
-          {activeTab.startsWith('module:') && <DynamicModuleView moduleKey={activeTab.slice(7)} onRefreshModules={() => api.getForms().then(setLicenceModules)} onNavigate={setActiveTab} notify={showToast} />}
+          {activeTab.startsWith('module:') && <DynamicModuleView moduleKey={activeTab.slice(7)} onRefreshModules={refreshActiveRecords} onNavigate={setActiveTab} notify={showToast} />}
 
           {/* VIEW 1: DASHBOARD OVERVIEW */}
           {activeTab === 'dashboard' && (
@@ -1686,8 +1986,147 @@ export default function App() {
             </div>
           )}
 
+          {/* VIEW 7: RECYCLE BIN */}
+          {activeTab === 'recycle-bin' && (() => {
+            const q = recycleBinQuery.trim().toLowerCase();
+            const filteredBin = q
+              ? recycleBin.filter(item =>
+                  [item.title, item.subtitle, item.category, item.contact, item.entityType]
+                    .some(val => String(val || '').toLowerCase().includes(q))
+                )
+              : recycleBin;
+
+            return (
+              <div className="space-y-4">
+                <section className="overflow-hidden rounded-3xl bg-gradient-to-br from-slate-950 via-slate-900 to-rose-950 p-6 text-white shadow-xl">
+                  <div className="flex flex-wrap items-center justify-between gap-4">
+                    <div>
+                      <span className="rounded-full bg-rose-400/15 px-2.5 py-1 text-[10px] font-bold uppercase tracking-widest text-rose-200">Soft-deleted records</span>
+                      <h2 className="mt-3 text-2xl font-black tracking-tight">Recycle Bin</h2>
+                      <p className="mt-1 text-sm text-slate-300">Restore deleted records back to their active lists, or permanently delete them.</p>
+                    </div>
+                    <div className="rounded-2xl border border-white/10 bg-white/5 px-5 py-3 text-center">
+                      <p className="text-[10px] font-bold uppercase tracking-wider text-slate-300">Deleted Records</p>
+                      <p className="mt-1 text-2xl font-black text-rose-300">{recycleBin.length}</p>
+                    </div>
+                  </div>
+                </section>
+
+                <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
+                  <div className="p-4 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <div className="relative flex-1 max-w-md">
+                      <Search className="absolute left-3 top-2.5 text-slate-400 w-4 h-4" />
+                      <input
+                        type="text"
+                        placeholder="Search Recycle Bin..."
+                        value={recycleBinQuery}
+                        onChange={(e) => setRecycleBinQuery(e.target.value)}
+                        className="w-full pl-9 pr-3 py-2 bg-slate-50 border border-slate-300 rounded-xl text-xs focus:ring-2 focus:ring-amber-500 focus:outline-none"
+                      />
+                    </div>
+                    <button
+                      onClick={refreshRecycleBin}
+                      className="rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                    >
+                      Refresh
+                    </button>
+                  </div>
+
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left border-collapse text-xs">
+                      <thead>
+                        <tr className="bg-slate-50 border-b border-slate-200 text-slate-500 text-[11px] font-bold uppercase tracking-wider">
+                          <th className="py-3 px-4">Record / Firm Name</th>
+                          <th className="py-3 px-4">Applicant</th>
+                          <th className="py-3 px-4">Register / Category</th>
+                          <th className="py-3 px-4">Contact</th>
+                          <th className="py-3 px-4">Deleted At</th>
+                          <th className="py-3 px-4 text-right">Actions</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100">
+                        {filteredBin.map(item => (
+                          <tr key={`${item.entityType}-${item.id}`} className="hover:bg-slate-50 transition">
+                            <td className="py-3 px-4 font-bold text-slate-900">{item.title}</td>
+                            <td className="py-3 px-4 text-slate-700">{item.subtitle}</td>
+                            <td className="py-3 px-4">
+                              <span className="px-2.5 py-1 bg-slate-100 text-slate-700 font-semibold rounded-lg text-[11px] border border-slate-200">
+                                {item.category}
+                              </span>
+                            </td>
+                            <td className="py-3 px-4 text-slate-600">{item.contact}</td>
+                            <td className="py-3 px-4 text-slate-500 whitespace-nowrap font-mono text-[11px]">
+                              {item.deletedAt ? new Date(item.deletedAt).toLocaleString('en-IN') : '—'}
+                            </td>
+                            <td className="py-3 px-4 text-right whitespace-nowrap space-x-2">
+                              <button
+                                onClick={() => handleRestoreFromBin(item)}
+                                className="px-3 py-1.5 text-[11px] font-bold text-emerald-700 bg-emerald-50 hover:bg-emerald-100 rounded-lg border border-emerald-200"
+                              >
+                                Restore
+                              </button>
+                              <button
+                                onClick={() => setPendingPermanentDelete(item)}
+                                className="px-3 py-1.5 text-[11px] font-bold text-red-700 bg-red-50 hover:bg-red-100 rounded-lg border border-red-200"
+                              >
+                                Permanent Delete
+                              </button>
+                            </td>
+                          </tr>
+                        ))}
+                        {!filteredBin.length && (
+                          <tr>
+                            <td colSpan="6" className="px-4 py-12 text-center text-sm text-slate-400">
+                              Recycle Bin is empty.
+                            </td>
+                          </tr>
+                        )}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              </div>
+            );
+          })()}
+
         </main>
       </div>
+
+      {/* CONFIRMATION DIALOG: PERMANENT DELETE */}
+      {pendingPermanentDelete && (
+        <div className="fixed inset-0 z-[80] flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-sm">
+          <div className="w-full max-w-md overflow-hidden rounded-3xl bg-white shadow-2xl border border-slate-200">
+            <div className="flex items-center gap-3 bg-red-950 px-6 py-4 text-white">
+              <AlertTriangle className="h-5 w-5 text-red-400 shrink-0" />
+              <h3 className="font-bold text-sm">Confirm Permanent Delete</h3>
+            </div>
+            <div className="p-6 space-y-3">
+              <p className="text-sm font-medium text-slate-800">
+                This record will be permanently deleted and cannot be recovered. Are you sure?
+              </p>
+              <p className="rounded-xl bg-slate-50 border border-slate-200 px-3 py-2 text-xs text-slate-600">
+                <strong className="text-slate-900">{pendingPermanentDelete.title}</strong> ({pendingPermanentDelete.category})
+              </p>
+              <div className="pt-3 flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setPendingPermanentDelete(null)}
+                  className="rounded-xl border border-slate-300 px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  onClick={handleConfirmPermanentDelete}
+                  className="rounded-xl bg-red-600 hover:bg-red-700 px-4 py-2 text-xs font-bold text-white"
+                >
+                  Permanent Delete
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* MODAL DIALOG: CLIENT ENTRY */}
       {isModalOpen && (
@@ -1695,6 +2134,11 @@ export default function App() {
           client={editingClient}
           onClose={() => { setIsModalOpen(false); setEditingClient(null); }}
           onSave={handleSaveClient}
+          onRecordUpdated={(updated) => {
+            setClients(current => current.map(c => c.id === updated.id ? updated : c));
+            setEditingClient(updated);
+          }}
+          notify={showToast}
         />
       )}
 
@@ -1704,6 +2148,11 @@ export default function App() {
           record={editingFssai}
           onClose={() => { setIsFssaiModalOpen(false); setEditingFssai(null); }}
           onSave={handleSaveFssai}
+          onRecordUpdated={(updated) => {
+            setFssaiRecords(current => current.map(r => r.id === updated.id ? updated : r));
+            setEditingFssai(updated);
+          }}
+          notify={showToast}
         />
       )}
 
@@ -1925,6 +2374,16 @@ function DynamicModuleView({ moduleKey, onRefreshModules, onNavigate, notify }) 
   const [schema, setSchema] = useState(null);
   const [records, setRecords] = useState([]);
   const [editing, setEditing] = useState(null);
+  const [editingPayment, setEditingPayment] = useState({ feesRs: '0', paymentMode: '', paymentStatus: 'Pending', paymentDate: '' });
+  const openEditing = record => {
+    setEditing(record);
+    setEditingPayment({
+      feesRs: record?.feesRs !== undefined ? String(record.feesRs) : '0',
+      paymentMode: record?.paymentMode || '',
+      paymentStatus: record?.paymentStatus || 'Pending',
+      paymentDate: formatToDDMMYYYY(record?.paymentDate || '')
+    });
+  };
   const [revealedCredentials, setRevealedCredentials] = useState({});
   const [formCredentialVisibility, setFormCredentialVisibility] = useState({});
   const [query, setQuery] = useState('');
@@ -1945,7 +2404,35 @@ function DynamicModuleView({ moduleKey, onRefreshModules, onNavigate, notify }) 
   };
   const load = useCallback(async () => { setIsLoading(true); setLoadError(''); try { const [nextSchema, result] = await Promise.all([api.getFormSchema(moduleKey), api.getFormRecords(moduleKey, { q: query, ...(status ? { status } : {}) })]); setSchema(nextSchema); setRecords(result.data || []); } catch (error) { setSchema(null); setRecords([]); setLoadError(error.message || 'This register could not be found.'); throw error; } finally { setIsLoading(false); } }, [moduleKey, query, status]);
   useEffect(() => { const timer = setTimeout(() => { load().catch(() => {}); }, 0); return () => clearTimeout(timer); }, [load]);
-  const save = async (event) => { event.preventDefault(); const values = Object.fromEntries(new FormData(event.currentTarget)); schema.fields.filter(field => field.type === 'checkbox').forEach(field => { values[field.excelColumnName] = event.currentTarget.elements[field.excelColumnName]?.checked || false; }); schema.fields.filter(field => field.type === 'date' && /^\d{4}-\d{2}-\d{2}$/.test(String(values[field.excelColumnName] || ''))).forEach(field => { const [year, month, day] = values[field.excelColumnName].split('-'); values[field.excelColumnName] = `${day}/${month}/${year}`; }); const invalidPhone = schema.fields.find(field => field.type === 'phone' && values[field.excelColumnName] && !/^\d{10}$/.test(String(values[field.excelColumnName]).replace(/[\s-]/g, ''))); const invalidDate = schema.fields.find(field => field.type === 'date' && values[field.excelColumnName] && !/^\d{2}\/\d{2}\/\d{4}$/.test(String(values[field.excelColumnName]).trim())); if (invalidPhone) return notify(`${invalidPhone.label} must be exactly 10 digits.`, 'error'); if (invalidDate) return notify(`${invalidDate.label} must use DD/MM/YYYY format.`, 'error'); try { await api.saveFormRecord(moduleKey, { ...(editing || {}), values }); setEditing(null); await load(); onRefreshModules(); notify('Licence record saved securely', 'success'); } catch (error) { notify(error.message, 'error'); } };
+  const save = async (event) => {
+    event.preventDefault();
+    const values = Object.fromEntries(new FormData(event.currentTarget));
+    schema.fields.filter(field => field.type === 'checkbox').forEach(field => { values[field.excelColumnName] = event.currentTarget.elements[field.excelColumnName]?.checked || false; });
+    schema.fields.filter(field => field.type === 'date' && /^\d{4}-\d{2}-\d{2}$/.test(String(values[field.excelColumnName] || ''))).forEach(field => { const [year, month, day] = values[field.excelColumnName].split('-'); values[field.excelColumnName] = `${day}/${month}/${year}`; });
+    const invalidPhone = schema.fields.find(field => field.type === 'phone' && values[field.excelColumnName] && !/^\d{10}$/.test(String(values[field.excelColumnName]).replace(/[\s-]/g, '')));
+    const invalidDate = schema.fields.find(field => field.type === 'date' && values[field.excelColumnName] && !/^\d{2}\/\d{2}\/\d{4}$/.test(String(values[field.excelColumnName]).trim()));
+    if (invalidPhone) return notify(`${invalidPhone.label} must be exactly 10 digits.`, 'error');
+    if (invalidDate) return notify(`${invalidDate.label} must use DD/MM/YYYY format.`, 'error');
+    const parsedFees = Number(editingPayment.feesRs);
+    if (editingPayment.feesRs === '' || !Number.isFinite(parsedFees) || parsedFees < 0) return notify('Fees (Rs.) must be a non-negative number.', 'error');
+    if (editingPayment.paymentDate && !/^\d{2}\/\d{2}\/\d{4}$/.test(editingPayment.paymentDate.trim())) return notify('Payment Date must use DD/MM/YYYY format.', 'error');
+    try {
+      await api.saveFormRecord(moduleKey, {
+        ...(editing || {}),
+        values,
+        feesRs: parsedFees,
+        paymentMode: editingPayment.paymentMode,
+        paymentStatus: editingPayment.paymentStatus,
+        paymentDate: editingPayment.paymentDate.trim()
+      });
+      setEditing(null);
+      await load();
+      onRefreshModules();
+      notify('Licence record saved securely', 'success');
+    } catch (error) {
+      notify(error.message, 'error');
+    }
+  };
   const importWorkbook = async event => { const file = event.target.files?.[0]; if (!file || !schema) return; const workbook = XLSX.read(await file.arrayBuffer(), { type: 'array' }); const sheet = workbook.Sheets[schema.name] || workbook.Sheets[schema.name.slice(0, 31)]; if (!sheet) return notify(`Sheet “${schema.name}” was not found.`, 'error'); const expected = schema.fields.map(field => field.excelColumnName); let rows = XLSX.utils.sheet_to_json(sheet, { defval: '' }); if (expected.some(column => !Object.keys(rows[0] || {}).includes(column))) { const offsetRows = XLSX.utils.sheet_to_json(sheet, { defval: '', range: 1 }); if (expected.every(column => Object.keys(offsetRows[0] || {}).includes(column))) rows = offsetRows; } const missing = expected.filter(column => !Object.keys(rows[0] || {}).includes(column)); if (missing.length) return notify(`Import stopped: missing ${missing.join(', ')}`, 'error'); const result = await api.importFormRows(moduleKey, rows); notify(`${result.results.filter(item => item.status === 'imported').length} rows imported; ${result.results.filter(item => item.status === 'duplicate').length} duplicates skipped.`, 'success'); await load(); onRefreshModules(); event.target.value = ''; };
   const exportWorkbook = async () => {
     const headers = schema.fields.map(field => field.excelColumnName);
@@ -2010,9 +2497,9 @@ function DynamicModuleView({ moduleKey, onRefreshModules, onNavigate, notify }) 
     return s.daysDiff < 0 || record.computedStatus === 'EXPIRED';
   }).length;
   return <div className="space-y-4">
-    <section className="overflow-hidden rounded-3xl bg-gradient-to-br from-slate-950 via-slate-900 to-indigo-950 p-6 text-white shadow-xl"><div className="flex flex-wrap items-start justify-between gap-5"><div><span className="rounded-full bg-indigo-400/15 px-2.5 py-1 text-[10px] font-bold uppercase tracking-widest text-indigo-200">Group {schema.group} · licence register</span><h2 className="mt-3 text-2xl font-black tracking-tight">{schema.name}</h2><p className="mt-1 text-sm text-slate-300">{schema.description || 'Manage client registrations in a secure, Excel-compatible workspace.'}</p></div><div className="flex flex-wrap gap-2"><input ref={inputRef} type="file" accept=".xlsx,.xls" onChange={importWorkbook} className="hidden"/><button onClick={() => inputRef.current?.click()} className="rounded-xl border border-white/20 bg-white/10 px-3 py-2 text-xs font-bold hover:bg-white/20">Import Excel</button><button onClick={exportWorkbook} className="rounded-xl border border-white/20 bg-white/10 px-3 py-2 text-xs font-bold hover:bg-white/20">Export Excel</button>{!schema.isSystemProtected && <button onClick={async () => { if (!window.confirm(`Delete ${schema.name}? Its records will be retained as archived data.`)) return; await api.archiveForm(schema.key); await onRefreshModules(); onNavigate('dashboard'); notify('Custom form removed from the menu', 'success'); }} className="rounded-xl border border-red-300/40 bg-red-500/10 px-3 py-2 text-xs font-bold text-red-200 hover:bg-red-500/20">Delete form</button>}<button onClick={() => setEditing({ values: {} })} className="rounded-xl bg-amber-400 px-3 py-2 text-xs font-bold text-slate-950 hover:bg-amber-300"><Plus className="mr-1 inline h-3.5 w-3.5"/>Add record</button></div></div><div className="mt-6 grid grid-cols-3 gap-3"><Metric label="Records" value={records.length}/><Metric label="Expiring" value={expiring} tone="amber"/><Metric label="Expired" value={expired} tone="red"/></div></section>
-    <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm"><div className="flex flex-col gap-3 border-b p-4 sm:flex-row"><div className="relative flex-1"><Search className="absolute left-3 top-2.5 h-4 w-4 text-slate-400"/><input value={query} onChange={event => setQuery(event.target.value)} onKeyDown={event => event.key === 'Enter' && load()} placeholder="Search firm or applicant, then press Enter" className="w-full rounded-xl border border-slate-300 py-2 pl-9 pr-3 text-xs outline-none focus:border-indigo-500"/></div><select value={status} onChange={event => setStatus(event.target.value)} className="rounded-xl border border-slate-300 px-3 py-2 text-xs"><option value="">All statuses</option><option value="ACTIVE">Active</option><option value="EXPIRING">Expiring</option><option value="EXPIRED">Expired</option></select></div><div className="overflow-x-auto"><table className="w-full text-left text-xs"><thead className="bg-slate-900 text-[10px] font-bold uppercase tracking-wide text-white"><tr>{schema.fields.map(field => <th key={field.fieldKey} className="whitespace-nowrap p-3">{field.label}</th>)}<th className="p-3">Urgency / Status</th><th className="sticky right-0 bg-slate-900 p-3">Actions</th></tr></thead><tbody className="divide-y divide-slate-100">{[...records].sort((a, b) => recordUrgency(a).daysDiff - recordUrgency(b).daysDiff).map(record => { const urgency = recordUrgency(record); return <tr key={record.recordId} className={`hover:bg-indigo-50/30 ${urgency.rowClass}`}>{schema.fields.map(field => { const credentialKey = `${record.recordId}:${field.fieldKey}`; const visibleValue = revealedCredentials[credentialKey]; return <td key={field.fieldKey} className="max-w-48 p-3 text-slate-700">{field.isSensitive ? <span className="flex items-center gap-1"><span className="max-w-28 truncate">{visibleValue ?? (record.values?.[field.excelColumnName] || '—')}</span>{record.values?.[field.excelColumnName] && <button type="button" title={visibleValue !== undefined ? 'Hide credential' : 'Show credential'} onClick={() => toggleCredential(record, field)} className="rounded p-1 text-indigo-700 hover:bg-indigo-100">{visibleValue !== undefined ? <EyeOff className="h-3.5 w-3.5"/> : <Eye className="h-3.5 w-3.5"/>}</button>}</span> : <span className="block truncate">{record.values?.[field.excelColumnName] || '—'}</span>}</td>; })}<td className="p-3 whitespace-nowrap">{urgency.category !== 'NONE' ? <span className={`inline-block px-2 py-0.5 text-[10px] rounded-full border ${urgency.bgBadge}`}>{urgency.label}</span> : <StatusBadge status={record.computedStatus}/>}</td><td className="sticky right-0 whitespace-nowrap bg-white p-3"><button onClick={() => setEditing(record)} className="mr-2 rounded-lg px-2 py-1 font-semibold text-indigo-700 hover:bg-indigo-50">Edit</button><button onClick={async () => { if (!window.confirm('Permanently delete this record? This cannot be undone.')) return; await api.deleteFormRecord(moduleKey, record.recordId); await load(); onRefreshModules(); notify('Record permanently deleted', 'success'); }} className="rounded-lg px-2 py-1 font-semibold text-red-600 hover:bg-red-50">Delete</button></td></tr>; })}{!records.length && <tr><td colSpan={schema.fields.length + 2} className="p-12 text-center text-slate-400">No records match this view. Add a record or import the matching Excel sheet.</td></tr>}</tbody></table></div></div>
-    {editing && <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-4 backdrop-blur-sm"><form onSubmit={save} className="max-h-[88vh] w-full max-w-4xl overflow-y-auto rounded-3xl bg-white shadow-2xl"><div className="sticky top-0 z-10 flex items-center justify-between border-b bg-white px-6 py-4"><div><h3 className="font-bold text-slate-900">{editing.recordId ? 'Edit' : 'New'} {schema.name} record</h3><p className="mt-0.5 text-[11px] text-slate-500">Sensitive credentials are encrypted before database storage.</p></div><button type="button" onClick={() => setEditing(null)} className="rounded-lg p-1 text-slate-500 hover:bg-slate-100"><X className="h-5 w-5"/></button></div><div className="grid grid-cols-1 gap-4 p-6 sm:grid-cols-2">{schema.fields.map(field => <div key={field.fieldKey} className={`text-xs font-bold text-slate-700 ${field.type === 'textarea' ? 'sm:col-span-2' : ''}`}><span>{field.label}{field.required && <span className="text-red-500"> *</span>}</span>{controlFor(field)}</div>)}</div><div className="sticky bottom-0 flex justify-end gap-2 border-t bg-white px-6 py-4"><button type="button" onClick={() => setEditing(null)} className="rounded-xl border border-slate-300 px-4 py-2 text-xs font-semibold">Cancel</button><button className="rounded-xl bg-slate-900 px-4 py-2 text-xs font-bold text-white">Save record</button></div></form></div>}
+    <section className="overflow-hidden rounded-3xl bg-gradient-to-br from-slate-950 via-slate-900 to-indigo-950 p-6 text-white shadow-xl"><div className="flex flex-wrap items-start justify-between gap-5"><div><span className="rounded-full bg-indigo-400/15 px-2.5 py-1 text-[10px] font-bold uppercase tracking-widest text-indigo-200">Group {schema.group} · licence register</span><h2 className="mt-3 text-2xl font-black tracking-tight">{schema.name}</h2><p className="mt-1 text-sm text-slate-300">{schema.description || 'Manage client registrations in a secure, Excel-compatible workspace.'}</p></div><div className="flex flex-wrap gap-2"><input ref={inputRef} type="file" accept=".xlsx,.xls" onChange={importWorkbook} className="hidden"/><button onClick={() => inputRef.current?.click()} className="rounded-xl border border-white/20 bg-white/10 px-3 py-2 text-xs font-bold hover:bg-white/20">Import Excel</button><button onClick={exportWorkbook} className="rounded-xl border border-white/20 bg-white/10 px-3 py-2 text-xs font-bold hover:bg-white/20">Export Excel</button>{!schema.isSystemProtected && <button onClick={async () => { if (!window.confirm(`Delete ${schema.name}? Its records will be retained as archived data.`)) return; await api.archiveForm(schema.key); await onRefreshModules(); onNavigate('dashboard'); notify('Custom form removed from the menu', 'success'); }} className="rounded-xl border border-red-300/40 bg-red-500/10 px-3 py-2 text-xs font-bold text-red-200 hover:bg-red-500/20">Delete form</button>}<button onClick={() => openEditing({ values: {} })} className="rounded-xl bg-amber-400 px-3 py-2 text-xs font-bold text-slate-950 hover:bg-amber-300"><Plus className="mr-1 inline h-3.5 w-3.5"/>Add record</button></div></div><div className="mt-6 grid grid-cols-3 gap-3"><Metric label="Records" value={records.length}/><Metric label="Expiring" value={expiring} tone="amber"/><Metric label="Expired" value={expired} tone="red"/></div></section>
+    <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm"><div className="flex flex-col gap-3 border-b p-4 sm:flex-row"><div className="relative flex-1"><Search className="absolute left-3 top-2.5 h-4 w-4 text-slate-400"/><input value={query} onChange={event => setQuery(event.target.value)} onKeyDown={event => event.key === 'Enter' && load()} placeholder="Search firm or applicant, then press Enter" className="w-full rounded-xl border border-slate-300 py-2 pl-9 pr-3 text-xs outline-none focus:border-indigo-500"/></div><select value={status} onChange={event => setStatus(event.target.value)} className="rounded-xl border border-slate-300 px-3 py-2 text-xs"><option value="">All statuses</option><option value="ACTIVE">Active</option><option value="EXPIRING">Expiring</option><option value="EXPIRED">Expired</option></select></div><div className="overflow-x-auto"><table className="w-full text-left text-xs"><thead className="bg-slate-900 text-[10px] font-bold uppercase tracking-wide text-white"><tr>{schema.fields.map(field => <th key={field.fieldKey} className="whitespace-nowrap p-3">{field.label}</th>)}<th className="p-3">Urgency / Status</th><th className="sticky right-0 bg-slate-900 p-3">Actions</th></tr></thead><tbody className="divide-y divide-slate-100">{[...records].sort((a, b) => recordUrgency(a).daysDiff - recordUrgency(b).daysDiff).map(record => { const urgency = recordUrgency(record); return <tr key={record.recordId} className={`hover:bg-indigo-50/30 ${urgency.rowClass}`}>{schema.fields.map(field => { const credentialKey = `${record.recordId}:${field.fieldKey}`; const visibleValue = revealedCredentials[credentialKey]; return <td key={field.fieldKey} className="max-w-48 p-3 text-slate-700">{field.isSensitive ? <span className="flex items-center gap-1"><span className="max-w-28 truncate">{visibleValue ?? (record.values?.[field.excelColumnName] || '—')}</span>{record.values?.[field.excelColumnName] && <button type="button" title={visibleValue !== undefined ? 'Hide credential' : 'Show credential'} onClick={() => toggleCredential(record, field)} className="rounded p-1 text-indigo-700 hover:bg-indigo-100">{visibleValue !== undefined ? <EyeOff className="h-3.5 w-3.5"/> : <Eye className="h-3.5 w-3.5"/>}</button>}</span> : <span className="block truncate">{record.values?.[field.excelColumnName] || '—'}</span>}</td>; })}<td className="p-3 whitespace-nowrap">{urgency.category !== 'NONE' ? <span className={`inline-block px-2 py-0.5 text-[10px] rounded-full border ${urgency.bgBadge}`}>{urgency.label}</span> : <StatusBadge status={record.computedStatus}/>}</td><td className="sticky right-0 whitespace-nowrap bg-white p-3"><button onClick={() => openEditing(record)} className="mr-2 rounded-lg px-2 py-1 font-semibold text-indigo-700 hover:bg-indigo-50">Edit</button><button onClick={async () => { if (!window.confirm('Move this record to the Recycle Bin?')) return; await api.deleteFormRecord(moduleKey, record.recordId); await load(); await onRefreshModules(); notify('Record moved to Recycle Bin', 'info'); }} className="rounded-lg px-2 py-1 font-semibold text-red-600 hover:bg-red-50">Delete</button></td></tr>; })}{!records.length && <tr><td colSpan={schema.fields.length + 2} className="p-12 text-center text-slate-400">No records match this view. Add a record or import the matching Excel sheet.</td></tr>}</tbody></table></div></div>
+    {editing && <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-4 backdrop-blur-sm"><form onSubmit={save} className="max-h-[88vh] w-full max-w-4xl overflow-y-auto rounded-3xl bg-white shadow-2xl"><div className="sticky top-0 z-10 flex items-center justify-between border-b bg-white px-6 py-4"><div><h3 className="font-bold text-slate-900">{editing.recordId ? 'Edit' : 'New'} {schema.name} record</h3><p className="mt-0.5 text-[11px] text-slate-500">Sensitive credentials are encrypted before database storage.</p></div><button type="button" onClick={() => setEditing(null)} className="rounded-lg p-1 text-slate-500 hover:bg-slate-100"><X className="h-5 w-5"/></button></div><div className="space-y-5 p-6"><div className="grid grid-cols-1 gap-4 sm:grid-cols-2">{schema.fields.map(field => <div key={field.fieldKey} className={`text-xs font-bold text-slate-700 ${field.type === 'textarea' ? 'sm:col-span-2' : ''}`}><span>{field.label}{field.required && <span className="text-red-500"> *</span>}</span>{controlFor(field)}</div>)}</div><PaymentFieldsSection payment={editingPayment} onChange={setEditingPayment} />{editing.recordId && <PaymentHistorySection entityType="licence" recordId={editing.recordId} history={editing.paymentHistory || []} notify={notify} onUpdated={(updated) => { setRecords(current => current.map(r => r.recordId === updated.recordId ? updated : r)); openEditing(updated); }} />}</div><div className="sticky bottom-0 flex justify-end gap-2 border-t bg-white px-6 py-4"><button type="button" onClick={() => setEditing(null)} className="rounded-xl border border-slate-300 px-4 py-2 text-xs font-semibold">Cancel</button><button className="rounded-xl bg-slate-900 px-4 py-2 text-xs font-bold text-white">Save record</button></div></form></div>}
   </div>;
 }
 
@@ -2020,15 +2507,41 @@ function Metric({ label, value, tone = 'indigo' }) { return <div className={`rou
 function StatusBadge({ status }) { const styles = { EXPIRED: 'bg-red-100 text-red-700', EXPIRING: 'bg-amber-100 text-amber-700', ACTIVE: 'bg-emerald-100 text-emerald-700' }; return <span className={`rounded-full px-2 py-1 text-[10px] font-bold ${styles[status] || 'bg-slate-100 text-slate-700'}`}>{status || 'ACTIVE'}</span>; }
 
 // --- CLIENT FORM MODAL COMPONENT ---
-function ClientModal({ client, onClose, onSave }) {
+function ClientModal({ client, onClose, onSave, onRecordUpdated, notify }) {
   const [formData, setFormData] = useState(() => Object.fromEntries([
     ['id', client?.id || ''],
+    ['notes', client?.notes || ''],
     ...CLIENT_COLUMNS.map(([key]) => [key, client?.[key] || ''])
   ]));
+  const [payment, setPayment] = useState({
+    feesRs: client?.feesRs !== undefined ? String(client.feesRs) : String(client?.amount ?? 0),
+    paymentMode: client?.paymentMode || '',
+    paymentStatus: client?.paymentStatus || 'Pending',
+    paymentDate: formatToDDMMYYYY(client?.paymentDate || '')
+  });
 
   const handleSubmit = (e) => {
     e.preventDefault();
-    onSave({ ...formData, name: formData.applicantName, phone: formData.mobileNo, pangst: formData.gstNo || formData.panNo, dueDate: formData.renewalDate || formData.validUptoDate || formData.bgExpiryDate || formData.issueDate || '', service: 'Registration', paymentStatus: 'Pending', amount: 0 });
+    const parsedFees = Number(payment.feesRs);
+    if (payment.feesRs === '' || !Number.isFinite(parsedFees) || parsedFees < 0) {
+      return notify?.('Fees (Rs.) must be a non-negative number.', 'error');
+    }
+    if (payment.paymentDate && !/^\d{2}\/\d{2}\/\d{4}$/.test(payment.paymentDate.trim())) {
+      return notify?.('Payment Date must use DD/MM/YYYY format.', 'error');
+    }
+    onSave({
+      ...formData,
+      name: formData.applicantName,
+      phone: formData.mobileNo,
+      pangst: formData.gstNo || formData.panNo,
+      dueDate: formData.renewalDate || formData.validUptoDate || formData.bgExpiryDate || formData.issueDate || '',
+      service: client?.service || 'Registration',
+      feesRs: parsedFees,
+      amount: parsedFees,
+      paymentMode: payment.paymentMode,
+      paymentStatus: payment.paymentStatus,
+      paymentDate: payment.paymentDate.trim()
+    });
   };
 
   return (
@@ -2066,6 +2579,37 @@ function ClientModal({ client, onClose, onSave }) {
             ))}
           </div>
 
+          <div>
+            <label className="block font-bold text-slate-700 mb-1">OTHER / NOTES (Optional)</label>
+            <textarea
+              rows={3}
+              value={formData.notes || ''}
+              onChange={(e) => setFormData({ ...formData, notes: e.target.value })}
+              placeholder="Add any additional notes (leave empty if not required)"
+              className="w-full px-3 py-2 border border-slate-300 rounded-xl focus:ring-2 focus:ring-amber-500 focus:outline-none"
+            />
+          </div>
+
+          <PaymentFieldsSection payment={payment} onChange={setPayment} />
+
+          {client?.id && (
+            <PaymentHistorySection
+              entityType="client"
+              recordId={client.id}
+              history={client.paymentHistory || []}
+              notify={notify}
+              onUpdated={(updated) => {
+                setPayment({
+                  feesRs: String(updated.feesRs ?? updated.amount ?? 0),
+                  paymentMode: updated.paymentMode || '',
+                  paymentStatus: updated.paymentStatus || 'Pending',
+                  paymentDate: formatToDDMMYYYY(updated.paymentDate || '')
+                });
+                onRecordUpdated?.(updated);
+              }}
+            />
+          )}
+
           <div className="pt-4 border-t border-slate-100 flex justify-end space-x-3">
             <button
               type="button"
@@ -2088,7 +2632,7 @@ function ClientModal({ client, onClose, onSave }) {
 }
 
 // --- FSSAI FORM MODAL COMPONENT ---
-function FssaiModal({ record, onClose, onSave }) {
+function FssaiModal({ record, onClose, onSave, onRecordUpdated, notify }) {
   const [form, setForm] = useState({
     id: record?.id || '',
     firmName: record?.firmName || '',
@@ -2101,16 +2645,34 @@ function FssaiModal({ record, onClose, onSave }) {
     password: record?.password || '',
     issueDate: formatToDDMMYYYY(record?.issueDate || ''),
     validDate: formatToDDMMYYYY(record?.validDate || record?.validUpto || ''),
-    registrationType: record?.registrationType || ''
+    registrationType: record?.registrationType || '',
+    notes: record?.notes || ''
+  });
+  const [payment, setPayment] = useState({
+    feesRs: record?.feesRs !== undefined ? String(record.feesRs) : '0',
+    paymentMode: record?.paymentMode || '',
+    paymentStatus: record?.paymentStatus || 'Pending',
+    paymentDate: formatToDDMMYYYY(record?.paymentDate || '')
   });
 
   const handleSubmit = (e) => {
     e.preventDefault();
+    const parsedFees = Number(payment.feesRs);
+    if (payment.feesRs === '' || !Number.isFinite(parsedFees) || parsedFees < 0) {
+      return notify?.('Fees (Rs.) must be a non-negative number.', 'error');
+    }
+    if (payment.paymentDate && !/^\d{2}\/\d{2}\/\d{4}$/.test(payment.paymentDate.trim())) {
+      return notify?.('Payment Date must use DD/MM/YYYY format.', 'error');
+    }
     const { id, ...rest } = form;
     const payload = {
       ...rest,
       licenseNoUserId: form.userId,
-      validUpto: form.validDate
+      validUpto: form.validDate,
+      feesRs: parsedFees,
+      paymentMode: payment.paymentMode,
+      paymentStatus: payment.paymentStatus,
+      paymentDate: payment.paymentDate.trim()
     };
     onSave(id ? { ...payload, id } : payload);
   };
@@ -2261,6 +2823,37 @@ function FssaiModal({ record, onClose, onSave }) {
               </select>
             </div>
           </div>
+
+          <div>
+            <label className="block font-bold text-slate-700 mb-1">OTHER / NOTES (Optional)</label>
+            <textarea
+              rows={3}
+              value={form.notes || ''}
+              onChange={(e) => setForm({ ...form, notes: e.target.value })}
+              placeholder="Add any additional notes (leave empty if not required)"
+              className="w-full px-3 py-2 border border-slate-300 rounded-xl focus:ring-2 focus:ring-amber-500 focus:outline-none"
+            />
+          </div>
+
+          <PaymentFieldsSection payment={payment} onChange={setPayment} />
+
+          {record?.id && (
+            <PaymentHistorySection
+              entityType="fssai"
+              recordId={record.id}
+              history={record.paymentHistory || []}
+              notify={notify}
+              onUpdated={(updated) => {
+                setPayment({
+                  feesRs: String(updated.feesRs ?? 0),
+                  paymentMode: updated.paymentMode || '',
+                  paymentStatus: updated.paymentStatus || 'Pending',
+                  paymentDate: formatToDDMMYYYY(updated.paymentDate || '')
+                });
+                onRecordUpdated?.(updated);
+              }}
+            />
+          )}
 
           <div className="pt-4 border-t border-slate-100 flex justify-end space-x-3">
             <button

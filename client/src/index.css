@@ -2,10 +2,57 @@
 @tailwind components;
 @tailwind utilities;
 
+html {
+  font-size: 16px;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
 body {
   margin: 0;
   font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Oxygen, Ubuntu, Cantarell, sans-serif;
+  font-size: 0.9375rem; /* 15px base */
+  line-height: 1.55;
   background-color: #f8fafc;
+}
+
+/* Professional, comfortable typography scale (upgrades tiny 9px-12px utilities globally) */
+@layer utilities {
+  .text-\[9px\] {
+    font-size: 0.6875rem; /* 11px */
+    line-height: 1.3;
+  }
+  .text-\[10px\] {
+    font-size: 0.75rem; /* 12px */
+    line-height: 1.35;
+  }
+  .text-\[11px\] {
+    font-size: 0.8125rem; /* 13px */
+    line-height: 1.4;
+  }
+  .text-xs {
+    font-size: 0.875rem; /* 14px */
+    line-height: 1.45;
+  }
+  .text-sm {
+    font-size: 0.9375rem; /* 15px */
+    line-height: 1.5;
+  }
+}
+
+table th {
+  font-size: 0.75rem; /* 12px */
+  letter-spacing: 0.04em;
+}
+
+table td {
+  font-size: 0.875rem; /* 14px */
+}
+
+input,
+select,
+textarea {
+  font-size: 0.875rem; /* 14px */
 }
 
 tbody td.sticky.right-0 {
